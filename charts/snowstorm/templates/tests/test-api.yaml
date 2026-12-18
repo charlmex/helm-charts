@@ -1,0 +1,50 @@
+# "helm test <release>": checks the API answers and Snowstorm reports healthy,
+# which needs a working Elasticsearch connection.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: {{ include "snowstorm.fullname" . }}-test-api
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "snowstorm.labels" (dict "ctx" . "component" "test") | nindent 4 }}
+  annotations:
+    helm.sh/hook: test
+    helm.sh/hook-delete-policy: before-hook-creation
+    # A run-once test pod: probes and an ingress policy have nothing to guard.
+    ignore-check.kube-linter.io/no-liveness-probe: "run-once test pod"
+    ignore-check.kube-linter.io/no-readiness-probe: "run-once test pod"
+    ignore-check.kube-linter.io/non-isolated-pod: "run-once test pod, accepts no traffic"
+spec:
+  restartPolicy: Never
+  automountServiceAccountToken: false
+  securityContext:
+    runAsUser: 10001
+    runAsGroup: 10001
+    runAsNonRoot: true
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+    - name: curl
+      image: {{ include "snowstorm.image" .Values.snowstorm.waitForElasticsearch.image | quote }}
+      command:
+        - sh
+        - -c
+        - |
+          set -e
+          base="http://{{ include "snowstorm.api.fullname" . }}:{{ .Values.snowstorm.service.port }}{{ include "snowstorm.contextPath" . }}"
+          curl -sf "$base/version"; echo
+          curl -sf "$base/actuator/health" | grep -q '"UP"'
+          curl -sf -H 'Accept: application/fhir+json' "$base/fhir/metadata" | grep -q CapabilityStatement
+          echo "Snowstorm API, health and FHIR endpoints OK"
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop: ["ALL"]
+      resources:
+        requests:
+          cpu: 10m
+          memory: 32Mi
+        limits:
+          cpu: 100m
+          memory: 64Mi

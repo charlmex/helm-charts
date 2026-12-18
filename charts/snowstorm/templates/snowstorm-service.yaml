@@ -1,0 +1,19 @@
+{{- $svc := .Values.snowstorm.service }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "snowstorm.api.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "snowstorm.labels" (dict "ctx" . "component" "api") | nindent 4 }}
+spec:
+  type: {{ $svc.type }}
+  selector:
+    {{- include "snowstorm.selectorLabels" (dict "ctx" . "component" "api") | nindent 4 }}
+  ports:
+    - name: http
+      port: {{ $svc.port }}
+      targetPort: http
+      {{- if and (eq $svc.type "NodePort") $svc.nodePort }}
+      nodePort: {{ $svc.nodePort }}
+      {{- end }}

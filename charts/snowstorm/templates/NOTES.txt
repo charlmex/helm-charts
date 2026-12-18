@@ -1,0 +1,29 @@
+Snowstorm {{ .Values.snowstorm.image.tag }} is starting in namespace {{ .Release.Namespace }}.
+{{- if .Values.elasticsearch.enabled }}
+Elasticsearch {{ .Values.elasticsearch.image.tag }} keeps its index on PVC data-{{ include "snowstorm.elasticsearch.fullname" . }}-0 ({{ .Values.elasticsearch.persistence.size }}).
+The PVC is kept on "helm uninstall"; delete it by hand to start from an empty index.
+{{- else }}
+Using external Elasticsearch at {{ .Values.elasticsearch.external.url }}.
+{{- end }}
+
+First start takes a few minutes. Watch it with:
+  kubectl -n {{ .Release.Namespace }} get pods -l app.kubernetes.io/instance={{ .Release.Name }} -w
+
+Reach the API (Swagger UI at http://localhost:8080{{ include "snowstorm.contextPath" . }}/):
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "snowstorm.api.fullname" . }} 8080:{{ .Values.snowstorm.service.port }}
+  curl http://localhost:8080{{ include "snowstorm.contextPath" . }}/version
+{{- if .Values.browser.enabled }}
+
+Reach the SNOMED CT browser:
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "snowstorm.browser.fullname" . }} 8081:{{ .Values.browser.service.port }}
+  open http://localhost:8081
+{{- end }}
+{{- if .Values.ingress.enabled }}
+
+Public URL: http{{ if .Values.ingress.tls }}s{{ end }}://{{ .Values.ingress.host }}
+{{- end }}
+
+A new server has no concepts until you import an RF2 release; see the chart README.
+{{- if .Values.snowstorm.readOnly }}
+readOnly is true, so imports are blocked. Set snowstorm.readOnly=false to load content.
+{{- end }}

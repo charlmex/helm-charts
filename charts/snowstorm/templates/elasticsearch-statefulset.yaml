@@ -1,0 +1,124 @@
+{{- if .Values.elasticsearch.enabled }}
+{{- $es := .Values.elasticsearch }}
+{{- $sel := dict "ctx" . "component" "datastore" }}
+{{- $name := include "snowstorm.elasticsearch.fullname" . }}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "snowstorm.labels" $sel | nindent 4 }}
+spec:
+  # A single node. A StatefulSet (not a Deployment) gives the node a stable
+  # identity and its own PVC, and avoids a rolling update trying to start a
+  # second pod against a ReadWriteOnce volume that is still attached.
+  serviceName: {{ $name }}-headless
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "snowstorm.selectorLabels" $sel | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "snowstorm.labels" $sel | nindent 8 }}
+      {{- with $es.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      automountServiceAccountToken: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- toYaml $es.podSecurityContext | nindent 8 }}
+      terminationGracePeriodSeconds: 120
+      # No privileged sysctl init container: with discovery.type=single-node
+      # the vm.max_map_count bootstrap check is only a warning. For large
+      # indexes set vm.max_map_count=262144 on the nodes instead.
+      containers:
+        - name: elasticsearch
+          image: {{ include "snowstorm.image" $es.image | quote }}
+          imagePullPolicy: {{ $es.image.pullPolicy }}
+          env:
+            - name: node.name
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            - name: cluster.name
+              value: {{ include "snowstorm.fullname" . | quote }}
+            # Without this, Elasticsearch 8+ waits forever for master peers.
+            - name: discovery.type
+              value: single-node
+            - name: xpack.security.enabled
+              value: "false"
+            - name: ES_JAVA_OPTS
+              value: "-Xms{{ $es.heapSize }} -Xmx{{ $es.heapSize }}"
+            {{- with $es.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          ports:
+            - name: http
+              containerPort: 9200
+            - name: transport
+              containerPort: 9300
+          securityContext:
+            {{- toYaml $es.securityContext | nindent 12 }}
+          resources:
+            {{- toYaml $es.resources | nindent 12 }}
+          # Probes call the pod itself (local=true), so a pod is judged on its
+          # own health, not on a Service or the rest of a cluster.
+          startupProbe:
+            httpGet:
+              path: /_cluster/health?local=true
+              port: http
+            {{- toYaml $es.startupProbe | nindent 12 }}
+          readinessProbe:
+            httpGet:
+              path: /_cluster/health?local=true&wait_for_status=yellow&timeout=1s
+              port: http
+            {{- toYaml $es.readinessProbe | nindent 12 }}
+          livenessProbe:
+            tcpSocket:
+              port: transport
+            {{- toYaml $es.livenessProbe | nindent 12 }}
+          volumeMounts:
+            - name: data
+              mountPath: /usr/share/elasticsearch/data
+      {{- with $es.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $es.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $es.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+  # PVCs from volumeClaimTemplates survive "helm uninstall", so the index is
+  # never deleted by accident. Delete data-<release>-es-0 by hand to reset.
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+        labels:
+          {{- include "snowstorm.selectorLabels" $sel | nindent 10 }}
+        {{- with $es.persistence.annotations }}
+        annotations:
+          {{- toYaml . | nindent 10 }}
+        {{- end }}
+      spec:
+        accessModes:
+          {{- toYaml $es.persistence.accessModes | nindent 10 }}
+        {{- if eq $es.persistence.storageClassName "-" }}
+        storageClassName: ""
+        {{- else if $es.persistence.storageClassName }}
+        storageClassName: {{ $es.persistence.storageClassName | quote }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ $es.persistence.size }}
+{{- end }}

@@ -1,0 +1,113 @@
+{{/*
+Chart name, truncated to the 63-character DNS label limit.
+*/}}
+{{- define "snowstorm.name" -}}
+{{- default .Chart.Name .Values.nameOverride | trunc 63 | trimSuffix "-" }}
+{{- end }}
+
+{{/*
+Fully qualified release name. If the release name already contains the chart
+name it is used as is.
+*/}}
+{{- define "snowstorm.fullname" -}}
+{{- if .Values.fullnameOverride }}
+{{- .Values.fullnameOverride | trunc 63 | trimSuffix "-" }}
+{{- else }}
+{{- $name := default .Chart.Name .Values.nameOverride }}
+{{- if contains $name .Release.Name }}
+{{- .Release.Name | trunc 63 | trimSuffix "-" }}
+{{- else }}
+{{- printf "%s-%s" .Release.Name $name | trunc 63 | trimSuffix "-" }}
+{{- end }}
+{{- end }}
+{{- end }}
+
+{{- define "snowstorm.chart" -}}
+{{- printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" | trunc 63 | trimSuffix "-" }}
+{{- end }}
+
+{{/*
+Resource names, one per component. Everything is prefixed with the release so
+two releases can share a namespace without their Services or PVCs colliding.
+*/}}
+{{- define "snowstorm.api.fullname" -}}
+{{- printf "%s-api" (include "snowstorm.fullname" .) | trunc 63 | trimSuffix "-" }}
+{{- end }}
+{{- define "snowstorm.elasticsearch.fullname" -}}
+{{- printf "%s-es" (include "snowstorm.fullname" .) | trunc 63 | trimSuffix "-" }}
+{{- end }}
+{{- define "snowstorm.browser.fullname" -}}
+{{- printf "%s-browser" (include "snowstorm.fullname" .) | trunc 63 | trimSuffix "-" }}
+{{- end }}
+
+{{/*
+Selector labels for one component. Call with (dict "ctx" $ "component" "api").
+They include the release so selectors never match another release's pods.
+*/}}
+{{- define "snowstorm.selectorLabels" -}}
+app.kubernetes.io/name: {{ include "snowstorm.name" .ctx }}
+app.kubernetes.io/instance: {{ .ctx.Release.Name }}
+app.kubernetes.io/component: {{ .component }}
+{{- end }}
+
+{{/*
+Full label set for one component. Same call shape as selectorLabels.
+*/}}
+{{- define "snowstorm.labels" -}}
+helm.sh/chart: {{ include "snowstorm.chart" .ctx }}
+{{ include "snowstorm.selectorLabels" . }}
+app.kubernetes.io/part-of: snowstorm
+app.kubernetes.io/managed-by: {{ .ctx.Release.Service }}
+{{- with .ctx.Values.commonLabels }}
+{{ toYaml . }}
+{{- end }}
+{{- end }}
+
+{{/*
+Container image reference. A digest, when set, pins the image and wins over
+the tag.
+*/}}
+{{- define "snowstorm.image" -}}
+{{- if .digest -}}
+{{ .repository }}@{{ .digest }}
+{{- else -}}
+{{ .repository }}:{{ .tag }}
+{{- end -}}
+{{- end }}
+
+{{/*
+Elasticsearch URL Snowstorm connects to: the bundled StatefulSet's Service, or
+an external cluster (for example one run by the ECK operator).
+*/}}
+{{- define "snowstorm.elasticsearch.url" -}}
+{{- if .Values.elasticsearch.enabled -}}
+http://{{ include "snowstorm.elasticsearch.fullname" . }}:{{ .Values.elasticsearch.service.port }}
+{{- else -}}
+{{- required "elasticsearch.external.url is required when elasticsearch.enabled is false" .Values.elasticsearch.external.url -}}
+{{- end -}}
+{{- end }}
+
+{{/*
+Snowstorm's servlet context path, normalised to "" (root) or "/a/b" with no
+trailing slash.
+*/}}
+{{- define "snowstorm.contextPath" -}}
+{{- $p := trimSuffix "/" (default "" .Values.snowstorm.contextPath) -}}
+{{- if and $p (not (hasPrefix "/" $p)) -}}{{- $p = printf "/%s" $p -}}{{- end -}}
+{{- $p -}}
+{{- end }}
+
+{{/*
+API_HOST for the SNOMED CT browser. The browser image's nginx has
+"location /snowstorm/snomed-ct/ { proxy_pass ${API_HOST}; }", and nginx
+replaces the matched location prefix with the URI part of API_HOST. Ending
+API_HOST with "<contextPath>/" therefore works whatever context path
+Snowstorm runs under, root included.
+*/}}
+{{- define "snowstorm.browser.apiHost" -}}
+{{- if .Values.browser.apiHost -}}
+{{ .Values.browser.apiHost }}
+{{- else -}}
+http://{{ include "snowstorm.api.fullname" . }}:{{ .Values.snowstorm.service.port }}{{ include "snowstorm.contextPath" . }}/
+{{- end -}}
+{{- end }}

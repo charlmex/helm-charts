@@ -1,0 +1,43 @@
+# Snowstorm against an Elasticsearch cluster run by the ECK operator, instead
+# of the bundled single node. This is the working version of what 1.x
+# values-dev.yaml was reaching for.
+#
+# ECK resource this expects (in the same namespace):
+#
+#   apiVersion: elasticsearch.k8s.elastic.co/v1
+#   kind: Elasticsearch
+#   metadata:
+#     name: snowstorm
+#   spec:
+#     version: 8.19.8          # 8.x for Snowstorm 11; 9.5.5+ for Snowstorm 12
+#     http:
+#       tls:
+#         selfSignedCertificate:
+#           disabled: true     # plain HTTP inside the cluster; see README
+#     nodeSets:
+#       - name: default
+#         count: 1
+#         config:
+#           node.store.allow_mmap: false
+#         podTemplate:
+#           spec:
+#             containers:
+#               - name: elasticsearch
+#                 resources:
+#                   requests: {cpu: 500m, memory: 4Gi}
+#                   limits: {memory: 4Gi}
+#
+# ECK names the HTTP Service <name>-es-http and keeps the "elastic" user's
+# password in the Secret <name>-es-elastic-user under the key "elastic".
+
+snowstorm:
+  image:
+    tag: "11.0.0"
+
+elasticsearch:
+  enabled: false
+  external:
+    url: http://snowstorm-es-http:9200
+    username: elastic
+    existingSecret: snowstorm-es-elastic-user
+    existingSecretPasswordKey: elastic

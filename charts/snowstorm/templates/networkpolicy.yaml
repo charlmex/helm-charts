@@ -1,0 +1,86 @@
+{{- if and .Values.networkPolicy.enabled .Values.elasticsearch.enabled }}
+# Elasticsearch runs without authentication, so the network is the boundary:
+# only this release's Snowstorm pods may reach the HTTP API, and nothing may
+# reach the transport port.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "snowstorm.elasticsearch.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "snowstorm.labels" (dict "ctx" . "component" "datastore") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "snowstorm.selectorLabels" (dict "ctx" . "component" "datastore") | nindent 6 }}
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- include "snowstorm.selectorLabels" (dict "ctx" . "component" "api") | nindent 14 }}
+      ports:
+        - protocol: TCP
+          port: 9200
+{{- end }}
+{{- if .Values.networkPolicy.enabled }}
+---
+# Snowstorm API: reachable from pods in this namespace (the browser, helm
+# test, admin port-forwards go through the kubelet and are not affected) and
+# from the ingress controller's namespace when one is set.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "snowstorm.api.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "snowstorm.labels" (dict "ctx" . "component" "api") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "snowstorm.selectorLabels" (dict "ctx" . "component" "api") | nindent 6 }}
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector: {}
+        {{- with .Values.networkPolicy.ingressControllerNamespace }}
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ . }}
+        {{- end }}
+        {{- with .Values.networkPolicy.extraApiIngressFrom }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      ports:
+        - protocol: TCP
+          port: 8080
+{{- if .Values.browser.enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "snowstorm.browser.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "snowstorm.labels" (dict "ctx" . "component" "browser") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "snowstorm.selectorLabels" (dict "ctx" . "component" "browser") | nindent 6 }}
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector: {}
+        {{- with .Values.networkPolicy.ingressControllerNamespace }}
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ . }}
+        {{- end }}
+      ports:
+        - protocol: TCP
+          port: 80
+{{- end }}
+{{- end }}

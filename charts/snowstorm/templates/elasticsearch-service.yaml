@@ -1,0 +1,39 @@
+{{- if .Values.elasticsearch.enabled }}
+{{- $sel := dict "ctx" . "component" "datastore" }}
+{{- $name := include "snowstorm.elasticsearch.fullname" . }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "snowstorm.labels" $sel | nindent 4 }}
+spec:
+  selector:
+    {{- include "snowstorm.selectorLabels" $sel | nindent 4 }}
+  ports:
+    - name: http
+      port: {{ .Values.elasticsearch.service.port }}
+      targetPort: http
+---
+# Governing Service for the StatefulSet's stable pod DNS name.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}-headless
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "snowstorm.labels" $sel | nindent 4 }}
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector:
+    {{- include "snowstorm.selectorLabels" $sel | nindent 4 }}
+  ports:
+    - name: http
+      port: 9200
+      targetPort: http
+    - name: transport
+      port: 9300
+      targetPort: transport
+{{- end }}

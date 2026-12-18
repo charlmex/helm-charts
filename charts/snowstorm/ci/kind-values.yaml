@@ -1,0 +1,14 @@
+# Values CI uses to install the Helm chart on a kind cluster. Same images,
+# probes and security settings as the defaults; smaller heaps and volume so it
+# fits on a GitHub runner.
+snowstorm:
+  resources:
+    requests: {cpu: 250m, memory: 1536Mi}
+    limits: {memory: 1536Mi}
+elasticsearch:
+  heapSize: 768m
+  resources:
+    requests: {cpu: 250m, memory: 1536Mi}
+    limits: {memory: 1536Mi}
+  persistence:
+    size: 2Gi

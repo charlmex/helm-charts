@@ -1,0 +1,66 @@
+# A 1.x deployment's values, translated to the 2.x layout.
+#
+# Keeps what an existing 1.x install relies on: the /snowstorm/snomed-ct
+# URLs, NodePort 30080, read-only mode and the browser. Changes the parts
+# that were wrong or wasted memory (see CHANGELOG.md, "Upgrading from 1.x").
+#
+#   helm upgrade --install snowstorm charlmex/snowstorm -n snowstorm \
+#     -f values-from-1.x.yaml
+
+snowstorm:
+  image:
+    # 10.4.2 is what the 1.x install ran. 11.0.0 also runs on
+    # Elasticsearch 8, so it is a safe next step; 12.x needs Elasticsearch 9.
+    tag: "10.4.2"
+  contextPath: /snowstorm/snomed-ct
+  # Blocks imports. Turn off (or use a second, writable release) to load a
+  # new SNOMED CT release, then turn back on.
+  readOnly: true
+  service:
+    type: NodePort
+    nodePort: 30080
+  # 1.x: requests 4Gi, limit 8Gi, -Xmx4g. A heap of 75% of 6Gi (4.5 GiB) is
+  # enough for an International Edition import, and request = limit means no
+  # surprise OOM kills when the node is busy.
+  resources:
+    requests:
+      cpu: 500m
+      memory: 6Gi
+    limits:
+      memory: 6Gi
+
+elasticsearch:
+  image:
+    # Keep the running 8.x major; 8.11.1 is the minimum for Snowstorm 10.1+.
+    tag: "8.19.8"
+  # 1.x set -Xms2g -Xmx4g inside a 16Gi limit, so about 12 GiB of the limit
+  # was never used for anything except page cache. 4g heap in 8Gi gives the
+  # same heap with half the memory reserved.
+  heapSize: 4g
+  resources:
+    requests:
+      cpu: 500m
+      memory: 8Gi
+    limits:
+      memory: 8Gi
+  persistence:
+    # 1.x used Longhorn. "" takes the cluster default StorageClass; name one
+    # explicitly if the cluster has none (RKE2 ships without one).
+    storageClassName: ""
+    size: 30Gi
+
+browser:
+  enabled: true
+  # Leave empty to proxy to the in-cluster Snowstorm Service. 1.x pointed this
+  # at the public URL, which sent every browser API call out through the
+  # ingress and back in.
+  apiHost: ""
+  service:
+    type: NodePort
+    nodePort: 30081
+
+networkPolicy:
+  # NodePort traffic arrives from outside the namespace, so with NodePorts the
+  # API and browser policies would block it. Name the ingress controller's
+  # namespace instead once traffic moves to an Ingress.
+  enabled: false

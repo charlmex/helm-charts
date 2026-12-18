@@ -1,0 +1,111 @@
+{{- if .Values.browser.enabled }}
+{{- $b := .Values.browser }}
+{{- $sel := dict "ctx" . "component" "browser" }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "snowstorm.browser.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "snowstorm.labels" $sel | nindent 4 }}
+  # The upstream browser image is a stock nginx that starts as root, binds
+  # port 80 and renders its config into /etc/nginx at startup. These checks
+  # can't pass without rebuilding the image, so the exceptions are explicit.
+  annotations:
+    ignore-check.kube-linter.io/run-as-non-root: "upstream nginx image starts as root and drops to the nginx user"
+    ignore-check.kube-linter.io/privileged-ports: "upstream image listens on port 80"
+    ignore-check.kube-linter.io/no-read-only-root-fs: "entrypoint writes /etc/nginx/nginx.conf from a template"
+    {{- if not $b.image.digest }}
+    ignore-check.kube-linter.io/latest-tag: "upstream publishes only latest and develop; set browser.image.digest to pin"
+    {{- end }}
+spec:
+  replicas: {{ $b.replicas }}
+  selector:
+    matchLabels:
+      {{- include "snowstorm.selectorLabels" $sel | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "snowstorm.labels" $sel | nindent 8 }}
+      {{- with $b.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      automountServiceAccountToken: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: browser
+          image: {{ include "snowstorm.image" $b.image | quote }}
+          imagePullPolicy: {{ $b.image.pullPolicy }}
+          env:
+            # The image renders its nginx config from a template at startup:
+            # "location /snowstorm/snomed-ct/ { proxy_pass ${API_HOST}; }".
+            - name: API_HOST
+              value: {{ include "snowstorm.browser.apiHost" . | quote }}
+            {{- if $b.licenseCookieSecret.existingSecret }}
+            - name: LICENSE_COOKIE_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $b.licenseCookieSecret.existingSecret }}
+                  key: {{ $b.licenseCookieSecret.key }}
+            {{- end }}
+          ports:
+            - name: http
+              containerPort: 80
+          # nginx starts as root to bind port 80 and then drops to the nginx
+          # user, so this pod needs the "baseline" Pod Security Standard.
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+              add: ["CHOWN", "SETUID", "SETGID", "NET_BIND_SERVICE"]
+          resources:
+            {{- toYaml $b.resources | nindent 12 }}
+          readinessProbe:
+            httpGet:
+              path: /
+              port: http
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 20
+      {{- with $b.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $b.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $b.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "snowstorm.browser.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "snowstorm.labels" $sel | nindent 4 }}
+spec:
+  type: {{ $b.service.type }}
+  selector:
+    {{- include "snowstorm.selectorLabels" $sel | nindent 4 }}
+  ports:
+    - name: http
+      port: {{ $b.service.port }}
+      targetPort: http
+      {{- if and (eq $b.service.type "NodePort") $b.service.nodePort }}
+      nodePort: {{ $b.service.nodePort }}
+      {{- end }}
+{{- end }}

@@ -1,0 +1,64 @@
+name: release-chart
+
+# Publishes every chart under charts/ whose version changed on main:
+#   - a GitHub Release with the packaged chart, indexed on GitHub Pages
+#     (helm repo add charlmex https://charlmex.github.io/helm-charts)
+#   - an OCI artifact on GHCR
+#     (helm install ... oci://ghcr.io/charlmex/charts/<chart>)
+# Versions that are already published are skipped, so bump Chart.yaml
+# "version" to release.
+
+on:
+  push:
+    branches: [main]
+    paths: ["charts/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  packages: write
+
+env:
+  HELM_VERSION: "v3.19.0"
+  OCI_REPO: oci://ghcr.io/${{ github.repository_owner }}/charts
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - uses: azure/setup-helm@v4
+        with:
+          version: ${{ env.HELM_VERSION }}
+
+      - name: Configure git
+        run: |
+          git config user.name "$GITHUB_ACTOR"
+          git config user.email "$GITHUB_ACTOR@users.noreply.github.com"
+
+      # Creates the release snowstorm-<version> and updates index.yaml on the
+      # gh-pages branch. Skips versions that already have a release.
+      - name: Release to GitHub Pages
+        uses: helm/chart-releaser-action@v1.7.0
+        with:
+          charts_dir: charts
+          skip_existing: true
+        env:
+          CR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Push to GHCR
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | helm registry login ghcr.io -u "${{ github.actor }}" --password-stdin
+          for chart in charts/*/; do
+            name=$(helm show chart "$chart" | awk '/^name:/ {print $2}')
+            version=$(helm show chart "$chart" | awk '/^version:/ {print $2}')
+            if helm show chart "${OCI_REPO}/${name}" --version "$version" >/dev/null 2>&1; then
+              echo "${name} ${version} is already on GHCR, skipping"
+              continue
+            fi
+            helm package "$chart" -d .cr-oci
+            helm push ".cr-oci/${name}-${version}.tgz" "${OCI_REPO}"
+          done
