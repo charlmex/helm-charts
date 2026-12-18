@@ -1,0 +1,167 @@
+{{- $s := .Values.snowstorm }}
+{{- $ctx := include "snowstorm.contextPath" . }}
+{{- $sel := dict "ctx" . "component" "api" }}
+{{- $esAuth := and (not .Values.elasticsearch.enabled) .Values.elasticsearch.external.existingSecret }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "snowstorm.api.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "snowstorm.labels" $sel | nindent 4 }}
+spec:
+  replicas: {{ $s.replicas }}
+  # Recreate: never two Snowstorm pods writing to the same index during a
+  # rollout while an import or classification is running.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "snowstorm.selectorLabels" $sel | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "snowstorm.labels" $sel | nindent 8 }}
+      {{- with $s.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      automountServiceAccountToken: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- toYaml $s.podSecurityContext | nindent 8 }}
+      {{- if $s.waitForElasticsearch.enabled }}
+      initContainers:
+        - name: wait-for-elasticsearch
+          image: {{ include "snowstorm.image" $s.waitForElasticsearch.image | quote }}
+          command:
+            - sh
+            - -c
+            - |
+              # -k: this only waits for the cluster to answer; it sends no data.
+              set -- -sf -k
+              if [ -f /etc/snowstorm/secrets/elasticsearch.password ]; then
+                set -- "$@" -u "$ES_USER:$(cat /etc/snowstorm/secrets/elasticsearch.password)"
+              fi
+              until curl "$@" "$ES_URL/_cluster/health?wait_for_status=yellow&timeout=5s" >/dev/null; do
+                echo "waiting for elasticsearch at $ES_URL"; sleep 5
+              done
+          env:
+            - name: ES_URL
+              value: {{ include "snowstorm.elasticsearch.url" . | quote }}
+            - name: ES_USER
+              value: {{ .Values.elasticsearch.external.username | quote }}
+          {{- if $esAuth }}
+          volumeMounts:
+            - name: es-credentials
+              mountPath: /etc/snowstorm/secrets
+              readOnly: true
+          {{- end }}
+          securityContext:
+            {{- toYaml $s.securityContext | nindent 12 }}
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              cpu: 100m
+              memory: 64Mi
+      {{- end }}
+      containers:
+        - name: snowstorm
+          image: {{ include "snowstorm.image" $s.image | quote }}
+          imagePullPolicy: {{ $s.image.pullPolicy }}
+          # Snowstorm writes authoring-traceability.log to its working
+          # directory; the image's /app is read-only here.
+          workingDir: /var/lib/snowstorm
+          # The image's Jib entrypoint already starts the JVM, so only
+          # application arguments go here and JVM flags go in JDK_JAVA_OPTIONS.
+          args:
+            - --elasticsearch.urls={{ include "snowstorm.elasticsearch.url" . }}
+            {{- if $ctx }}
+            - --server.servlet.context-path={{ $ctx }}
+            {{- end }}
+            {{- if $esAuth }}
+            # Spring Boot reads each file in this directory as a property named
+            # after the file, so the password never sits in an env variable.
+            - --spring.config.import=optional:configtree:/etc/snowstorm/secrets/
+            - --elasticsearch.username={{ .Values.elasticsearch.external.username }}
+            {{- end }}
+            {{- if $s.readOnly }}
+            - --snowstorm.rest-api.readonly=true
+            {{- end }}
+            {{- range $s.extraArgs }}
+            - {{ . | quote }}
+            {{- end }}
+          env:
+            # The java.util add-opens is required by the 11.x image on Java 25
+            # (Spring Data Elasticsearch reflects into TimeZone); harmless on
+            # older images.
+            - name: JDK_JAVA_OPTIONS
+              value: {{ printf "--add-opens=java.base/java.lang=ALL-UNNAMED --add-opens=java.base/java.util=ALL-UNNAMED -XX:InitialRAMPercentage=%v -XX:MaxRAMPercentage=%v -Djava.io.tmpdir=/tmp %s" $s.jvm.initialRAMPercentage $s.jvm.maxRAMPercentage $s.jvm.extraOpts | trim | quote }}
+            {{- with $s.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          ports:
+            - name: http
+              containerPort: 8080
+          securityContext:
+            {{- toYaml $s.securityContext | nindent 12 }}
+          resources:
+            {{- toYaml $s.resources | nindent 12 }}
+          startupProbe:
+            httpGet:
+              path: {{ $ctx }}/version
+              port: http
+            {{- toYaml $s.startupProbe | nindent 12 }}
+          readinessProbe:
+            httpGet:
+              path: {{ $ctx }}/actuator/health
+              port: http
+            {{- toYaml $s.readinessProbe | nindent 12 }}
+          livenessProbe:
+            httpGet:
+              path: {{ $ctx }}/version
+              port: http
+            {{- toYaml $s.livenessProbe | nindent 12 }}
+          volumeMounts:
+            - name: work
+              mountPath: /var/lib/snowstorm
+            - name: tmp
+              mountPath: /tmp
+            {{- if $esAuth }}
+            - name: es-credentials
+              mountPath: /etc/snowstorm/secrets
+              readOnly: true
+            {{- end }}
+      volumes:
+        - name: work
+          emptyDir:
+            sizeLimit: 1Gi
+        - name: tmp
+          emptyDir:
+            sizeLimit: {{ $s.tmpSizeLimit }}
+        {{- if $esAuth }}
+        - name: es-credentials
+          secret:
+            secretName: {{ .Values.elasticsearch.external.existingSecret }}
+            items:
+              - key: {{ required "elasticsearch.external.existingSecretPasswordKey is required with existingSecret" .Values.elasticsearch.external.existingSecretPasswordKey }}
+                path: elasticsearch.password
+        {{- end }}
+      {{- with $s.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $s.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $s.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}

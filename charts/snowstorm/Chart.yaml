@@ -1,0 +1,40 @@
+apiVersion: v2
+name: snowstorm
+description: >-
+  Snowstorm SNOMED CT terminology server (REST and FHIR R4) with its
+  Elasticsearch datastore and the optional SNOMED CT browser.
+type: application
+version: 1.0.0
+appVersion: "11.0.0"
+kubeVersion: ">=1.25.0-0"
+home: https://github.com/charlmex/helm-charts/tree/main/charts/snowstorm
+maintainers:
+  - name: charlmex
+    url: https://github.com/charlmex
+sources:
+  - https://github.com/IHTSDO/snowstorm
+  - https://github.com/IHTSDO/sct-browser-frontend
+keywords:
+  - snomed-ct
+  - fhir
+  - terminology
+  - healthcare
+annotations:
+  artifacthub.io/category: database
+  artifacthub.io/links: |
+    - name: Snowstorm
+      url: https://github.com/IHTSDO/snowstorm
+    - name: Snowstorm documentation
+      url: https://github.com/IHTSDO/snowstorm/tree/master/docs
+  artifacthub.io/images: |
+    - name: snowstorm
+      image: snomedinternational/snowstorm:11.0.0
+    - name: elasticsearch
+      image: docker.elastic.co/elasticsearch/elasticsearch:8.19.8
+    - name: curl
+      image: curlimages/curl:8.23.0
+    - name: snomedct-browser
+      image: snomedinternational/snomedct-browser:latest
+  artifacthub.io/changes: |
+    - kind: added
+      description: First release

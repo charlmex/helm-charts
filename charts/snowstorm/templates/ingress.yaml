@@ -1,0 +1,39 @@
+{{- if .Values.ingress.enabled }}
+{{- $i := .Values.ingress }}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ include "snowstorm.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "snowstorm.labels" (dict "ctx" . "component" "ingress") | nindent 4 }}
+  {{- with $i.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- with $i.className }}
+  ingressClassName: {{ . }}
+  {{- end }}
+  {{- with $i.tls }}
+  tls:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  rules:
+    - host: {{ $i.host | quote }}
+      http:
+        paths:
+          - path: {{ $i.path }}
+            pathType: {{ $i.pathType }}
+            backend:
+              service:
+                # The browser's nginx proxies /snowstorm/snomed-ct/ and /fhir
+                # on to Snowstorm, so with the browser on it takes all traffic.
+                {{- if .Values.browser.enabled }}
+                name: {{ include "snowstorm.browser.fullname" . }}
+                {{- else }}
+                name: {{ include "snowstorm.api.fullname" . }}
+                {{- end }}
+                port:
+                  name: http
+{{- end }}

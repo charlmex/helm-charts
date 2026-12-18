@@ -1,0 +1,256 @@
+# Default values for the Snowstorm chart.
+#
+# The defaults run one Snowstorm API pod against one Elasticsearch node, sized
+# for the SNOMED CT International Edition plus a national extension. Both run
+# under the "restricted" Pod Security Standard. See README.md for sizing and
+# storage guidance.
+
+nameOverride: ""
+fullnameOverride: ""
+
+# Extra labels added to every resource.
+commonLabels: {}
+
+# Applied to every pod, e.g. [{name: regcred}].
+imagePullSecrets: []
+
+snowstorm:
+  image:
+    repository: snomedinternational/snowstorm
+    # Snowstorm 11.x needs Elasticsearch 8 (8.11.1 or later).
+    # Snowstorm 12.x needs Elasticsearch 9.5.5 or later and cannot talk to 8.x.
+    # Upgrade Elasticsearch first if you move to 12. See README.
+    tag: "11.0.0"
+    digest: ""
+    pullPolicy: IfNotPresent
+
+  # Keep at 1 unless readOnly is true: Snowstorm expects a single writer.
+  replicas: 1
+
+  # Servlet context path. "" serves the API at the root (/version, /fhir).
+  # e.g. "/snowstorm/snomed-ct" to serve it under a path.
+  contextPath: ""
+
+  # Read-only mode (snowstorm.rest-api.readonly). Blocks imports and edits, so
+  # leave it off until SNOMED CT has been loaded.
+  readOnly: false
+
+  jvm:
+    # The heap is sized from the container memory limit, so the memory limit
+    # below is the one setting to change. 75% of 6Gi is a 4.5 GiB heap, which
+    # covers an International Edition import.
+    maxRAMPercentage: 75
+    initialRAMPercentage: 50
+    # Appended to JDK_JAVA_OPTIONS.
+    extraOpts: ""
+
+  # Extra Snowstorm arguments, e.g. ["--codesystem.config.SNOMEDCT-XX=..."].
+  extraArgs: []
+  # Extra environment variables, in Kubernetes env format.
+  extraEnv: []
+
+  resources:
+    requests:
+      cpu: 500m
+      memory: 6Gi
+    # Memory request equals the limit so the pod is not first in line for
+    # eviction. No CPU limit, to avoid throttling stalling the JVM.
+    limits:
+      memory: 6Gi
+
+  # RF2 archives are unpacked into /tmp during an import. Needs room for the
+  # largest release you load.
+  tmpSizeLimit: 8Gi
+
+  service:
+    type: ClusterIP
+    port: 8080
+    # Only used when type is NodePort. Empty lets Kubernetes pick one.
+    nodePort: ""
+
+  # Holds Snowstorm in Init until Elasticsearch reports yellow, instead of a
+  # crash loop on a cold start.
+  waitForElasticsearch:
+    enabled: true
+    image:
+      repository: curlimages/curl
+      tag: "8.23.0"
+      digest: ""
+
+  podSecurityContext:
+    runAsUser: 10001
+    runAsGroup: 10001
+    runAsNonRoot: true
+    seccompProfile:
+      type: RuntimeDefault
+  securityContext:
+    allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
+    capabilities:
+      drop: ["ALL"]
+
+  startupProbe:
+    periodSeconds: 5
+    # Up to 5 minutes to start.
+    failureThreshold: 60
+  readinessProbe:
+    periodSeconds: 10
+    timeoutSeconds: 3
+    failureThreshold: 3
+  livenessProbe:
+    periodSeconds: 20
+    timeoutSeconds: 5
+    failureThreshold: 6
+
+  podAnnotations: {}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+elasticsearch:
+  # false: use an Elasticsearch you run yourself (for example with the ECK
+  # operator) and set external.url.
+  enabled: true
+
+  external:
+    url: ""
+    # Basic auth for a secured cluster. ECK stores the elastic user's password
+    # in the Secret <cluster-name>-es-elastic-user, key "elastic".
+    username: ""
+    existingSecret: ""
+    existingSecretPasswordKey: ""
+
+  image:
+    repository: docker.elastic.co/elasticsearch/elasticsearch
+    # Must match the Snowstorm major: 8.x for Snowstorm 11, 9.5.5+ for 12.
+    tag: "8.19.8"
+    digest: ""
+    pullPolicy: IfNotPresent
+
+  # JVM heap (Xms and Xmx are set equal). Keep it at about half the memory
+  # limit: Lucene uses the rest as page cache, which keeps ECL queries fast.
+  heapSize: 2g
+
+  resources:
+    requests:
+      cpu: 500m
+      memory: 4Gi
+    limits:
+      memory: 4Gi
+
+  persistence:
+    # The International Edition plus one national extension is about 10-15 GiB
+    # once indexed, and every release you import adds to it. 30Gi leaves room
+    # for a few releases; most CSI drivers can expand a PVC later.
+    size: 30Gi
+    # "" uses the cluster's default StorageClass (local-path on k3s/RKE2,
+    # gp3/gp2 on EKS, standard on GKE and kind). "-" sets storageClassName: ""
+    # to bind a pre-created PersistentVolume with no provisioner.
+    storageClassName: ""
+    accessModes: ["ReadWriteOnce"]
+    annotations: {}
+
+  service:
+    port: 9200
+
+  # X-Pack security stays off for the bundled node; the NetworkPolicy below is
+  # the boundary. Use an external, secured cluster if the network is shared
+  # with less trusted workloads.
+  extraEnv: []
+
+  podSecurityContext:
+    fsGroup: 1000
+    fsGroupChangePolicy: OnRootMismatch
+    seccompProfile:
+      type: RuntimeDefault
+  securityContext:
+    runAsUser: 1000
+    runAsGroup: 1000
+    runAsNonRoot: true
+    allowPrivilegeEscalation: false
+    capabilities:
+      drop: ["ALL"]
+
+  startupProbe:
+    periodSeconds: 5
+    failureThreshold: 60
+  readinessProbe:
+    periodSeconds: 10
+    timeoutSeconds: 3
+    failureThreshold: 3
+  livenessProbe:
+    periodSeconds: 20
+    timeoutSeconds: 5
+    failureThreshold: 6
+
+  podAnnotations: {}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+browser:
+  # The SNOMED CT browser UI (nginx). Its image runs nginx as root on port 80,
+  # so it needs the "baseline" Pod Security Standard, not "restricted".
+  enabled: false
+
+  image:
+    repository: snomedinternational/snomedct-browser
+    # Only "latest" and "develop" are published. Pin a digest for repeatable
+    # deploys, e.g. digest: "sha256:...".
+    tag: latest
+    digest: ""
+    pullPolicy: IfNotPresent
+
+  replicas: 1
+
+  # Where the browser proxies /snowstorm/snomed-ct/ to. Leave empty for the
+  # in-cluster Snowstorm Service (works with any contextPath).
+  apiHost: ""
+
+  # The image signs its SNOMED CT licence-acceptance cookie with this secret.
+  # Without one it generates a random secret per pod, so users must accept the
+  # licence again after every restart and on every replica.
+  licenseCookieSecret:
+    existingSecret: ""
+    key: secret
+
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      memory: 256Mi
+
+  service:
+    type: ClusterIP
+    port: 80
+    nodePort: ""
+
+  podAnnotations: {}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+networkPolicy:
+  # Elasticsearch: only this release's Snowstorm pods may reach 9200, and
+  # nothing may reach the transport port.
+  # Snowstorm API and browser: only pods in this namespace, plus the ingress
+  # controller's namespace below.
+  enabled: true
+  # Namespace your ingress controller runs in, e.g. traefik, ingress-nginx,
+  # kube-system (RKE2 nginx, k3s Traefik). Needed when ingress.enabled is true.
+  ingressControllerNamespace: ""
+  # More NetworkPolicy peers allowed to call the API on 8080.
+  extraApiIngressFrom: []
+
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  # Sends / to the browser when it is enabled, otherwise to the Snowstorm API.
+  host: snowstorm.example.com
+  path: /
+  pathType: Prefix
+  tls: []
+  #  - secretName: snowstorm-tls
+  #    hosts: [snowstorm.example.com]
