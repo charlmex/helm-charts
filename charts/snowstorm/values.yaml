@@ -3,7 +3,7 @@
 # The defaults run one Snowstorm API pod against one Elasticsearch node, sized
 # for the SNOMED CT International Edition plus a national extension. Both run
 # under the "restricted" Pod Security Standard. See README.md for sizing and
-# storage guidance, and CHANGELOG.md for moving from the 1.x values layout.
+# storage guidance.
 
 nameOverride: ""
 fullnameOverride: ""
@@ -28,7 +28,7 @@ snowstorm:
   replicas: 1
 
   # Servlet context path. "" serves the API at the root (/version, /fhir).
-  # Set "/snowstorm/snomed-ct" to keep the URLs of the 1.x chart.
+  # e.g. "/snowstorm/snomed-ct" to serve it under a path.
   contextPath: ""
 
   # Read-only mode (snowstorm.rest-api.readonly). Blocks imports and edits, so

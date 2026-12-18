@@ -4,9 +4,7 @@ description: >-
   Snowstorm SNOMED CT terminology server (REST and FHIR R4) with its
   Elasticsearch datastore and the optional SNOMED CT browser.
 type: application
-# 2.0.0: Elasticsearch moved to a StatefulSet and the values layout changed.
-# See CHANGELOG.md.
-version: 2.0.0
+version: 1.0.0
 appVersion: "11.0.0"
 kubeVersion: ">=1.25.0-0"
 home: https://github.com/charlmex/helm-charts/tree/main/charts/snowstorm
@@ -38,9 +36,5 @@ annotations:
     - name: snomedct-browser
       image: snomedinternational/snomedct-browser:latest
   artifacthub.io/changes: |
-    - kind: changed
-      description: Elasticsearch runs as a StatefulSet; new values layout
-    - kind: changed
-      description: Storage uses the cluster default StorageClass instead of Longhorn
     - kind: added
-      description: External Elasticsearch (ECK), NetworkPolicies, Ingress and helm test
+      description: First release

@@ -1,6 +1,6 @@
 # snowstorm
 
-![Version: 2.0.0](https://img.shields.io/badge/Version-2.0.0-informational?style=flat-square) ![AppVersion: 11.0.0](https://img.shields.io/badge/AppVersion-11.0.0-informational?style=flat-square)
+![Version: 1.0.0](https://img.shields.io/badge/Version-1.0.0-informational?style=flat-square) ![AppVersion: 11.0.0](https://img.shields.io/badge/AppVersion-11.0.0-informational?style=flat-square)
 
 A Helm chart for [Snowstorm](https://github.com/IHTSDO/snowstorm), the open-source SNOMED CT terminology server from SNOMED International, with its Elasticsearch datastore and the optional [SNOMED CT browser](https://github.com/IHTSDO/sct-browser-frontend).
 
@@ -16,7 +16,7 @@ helm install snowstorm charlmex/snowstorm -n terminology --create-namespace
 Or straight from the OCI registry:
 
 ```bash
-helm install snowstorm oci://ghcr.io/charlmex/charts/snowstorm --version 2.0.0 -n terminology --create-namespace
+helm install snowstorm oci://ghcr.io/charlmex/charts/snowstorm --version 1.0.0 -n terminology --create-namespace
 ```
 
 ## Introduction
@@ -229,9 +229,7 @@ Get an RF2 release from [MLDS](https://mlds.ihtsdotools.org/) or your national r
 
 ## Upgrading
 
-### To 2.0.0
-
-2.0.0 changes the values layout, and the bundled Elasticsearch becomes a StatefulSet with a new PVC. Moving from 1.x means reloading the index or adopting the old volume. See the [CHANGELOG](CHANGELOG.md#200) for the steps.
+Changes and upgrade notes for each version are in the [CHANGELOG](CHANGELOG.md).
 
 ## Source and support
 

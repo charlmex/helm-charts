@@ -1,6 +1,5 @@
 # Snowstorm against an Elasticsearch cluster run by the ECK operator, instead
-# of the bundled single node. This is the working version of what 1.x
-# values-dev.yaml was reaching for.
+# of the bundled single node.
 #
 # ECK resource this expects (in the same namespace):
 #
