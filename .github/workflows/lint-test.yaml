@@ -71,6 +71,14 @@ jobs:
             for f in "$chart"ci/*.yaml; do [ -e "$f" ] && render -f "$f" > "rendered/${name}-ci-$(basename "$f")"; done
             for f in "$chart"examples/*.yaml; do [ -e "$f" ] && render -f "$f" > "rendered-examples/${name}-$(basename "$f")"; done
           done
+          # Layered examples: the base plus each overlay, as they are used.
+          for o in charts/snowstorm/examples/values-layered-*.yaml; do
+            case "$o" in *-base.yaml) continue ;; esac
+            helm lint --strict charts/snowstorm -f charts/snowstorm/examples/values-layered-base.yaml -f "$o"
+            helm template snowstorm charts/snowstorm -n snowstorm --kube-version "${KUBERNETES_VERSION}" \
+              -f charts/snowstorm/examples/values-layered-base.yaml -f "$o" \
+              > "rendered-examples/snowstorm-layered-$(basename "$o")"
+          done
           # Snowstorm with every optional component on.
           helm template snowstorm charts/snowstorm -n snowstorm --kube-version "${KUBERNETES_VERSION}" \
             --set browser.enabled=true,ingress.enabled=true,networkPolicy.ingressControllerNamespace=ingress-nginx \
@@ -78,7 +86,13 @@ jobs:
             > rendered/snowstorm-browser-ingress.yaml
 
       - name: kubeconform
-        run: kubeconform -strict -summary -kubernetes-version "${KUBERNETES_VERSION}" rendered/ rendered-examples/
+        # CRDs (Traefik's IngressRoute and Middleware) are checked against the
+        # CRDs-catalog schemas.
+        run: |
+          kubeconform -strict -summary -kubernetes-version "${KUBERNETES_VERSION}" \
+            -schema-location default \
+            -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
+            rendered/ rendered-examples/
 
       # Examples mirror real setups (NodePorts, policies off), so they are
       # schema-checked, but only the charts' own defaults and CI values are

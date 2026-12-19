@@ -1,0 +1,72 @@
+{{- if .Values.ingressRoute.enabled }}
+{{- if .Values.ingress.enabled }}
+{{- fail "Set either ingress.enabled or ingressRoute.enabled, not both: they would claim the same host" }}
+{{- end }}
+{{- $r := .Values.ingressRoute }}
+{{- $host := required "ingressRoute.host is required when ingressRoute.enabled is true" $r.host }}
+# Traefik IngressRoute (CRD), for clusters that run Traefik and prefer its
+# native routing over a plain Ingress. The middlewares named here must already
+# exist; the chart doesn't create auth for you.
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: {{ include "snowstorm.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "snowstorm.labels" (dict "ctx" . "component" "ingress") | nindent 4 }}
+  {{- with $r.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  entryPoints:
+    {{- toYaml $r.entryPoints | nindent 4 }}
+  routes:
+    {{- if and .Values.mcp.enabled .Values.mcp.ingress.enabled }}
+    # MCP clients are programs, not browsers: they can't follow a login
+    # redirect, so /mcp gets its own middlewares (e.g. bearer-token checks).
+    # Traefik tries longer rules first, so this wins over the route below.
+    - kind: Rule
+      match: Host(`{{ $host }}`) && PathPrefix(`{{ .Values.mcp.ingress.path }}`)
+      {{- with $r.mcpMiddlewares }}
+      middlewares:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      services:
+        - name: {{ include "snowstorm.mcp.fullname" . }}
+          port: http
+    {{- end }}
+    # Everything else: the browser when it's enabled (its nginx proxies the
+    # API and /fhir), otherwise the Snowstorm API.
+    - kind: Rule
+      match: Host(`{{ $host }}`)
+      {{- with $r.middlewares }}
+      middlewares:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      services:
+        {{- if .Values.browser.enabled }}
+        - name: {{ include "snowstorm.browser.fullname" . }}
+        {{- else }}
+        - name: {{ include "snowstorm.api.fullname" . }}
+        {{- end }}
+          port: http
+  {{- with $r.tls }}
+  tls:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+{{- end }}
+{{- if .Values.ingressRoute.enabled }}
+{{- range $name, $spec := .Values.ingressRoute.middlewareDefinitions }}
+---
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: {{ $name }}
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{- include "snowstorm.labels" (dict "ctx" $ "component" "ingress") | nindent 4 }}
+spec:
+  {{- toYaml $spec | nindent 2 }}
+{{- end }}
+{{- end }}

@@ -1,0 +1,51 @@
+# Layered values, part 2 of 2: production behind Traefik, with a native
+# IngressRoute and Middlewares the chart creates. Layer on
+# values-layered-base.yaml. Only what differs from the base is here.
+#
+# People (browser, API, FHIR) log in through Keycloak with
+# traefik-forward-auth. Agents can't follow a login redirect, so /mcp checks
+# a Keycloak bearer token instead (client-credentials grant) through
+# oauth2-proxy run with --skip-jwt-bearer-tokens, and is rate limited.
+# Both auth services are assumed to run in the "auth" namespace.
+
+snowstorm:
+  readOnly: true             # load SNOMED CT first: read-only blocks imports
+
+elasticsearch:
+  persistence:
+    size: 50Gi
+
+networkPolicy:
+  ingressControllerNamespace: traefik   # kube-system on k3s
+
+ingressRoute:
+  enabled: true
+  host: snowstorm.example.com
+  entryPoints: [websecure]
+  tls:
+    secretName: snowstorm-tls
+  middlewares:                          # people: browser, API, FHIR
+    - name: keycloak-forward-auth
+  mcpMiddlewares:                       # agents: /mcp, in this order
+    - name: mcp-ratelimit
+    - name: mcp-bearer-auth
+  middlewareDefinitions:
+    keycloak-forward-auth:
+      forwardAuth:
+        address: http://traefik-forward-auth.auth.svc.cluster.local:4181
+        trustForwardHeader: true
+        authResponseHeaders: [X-Forwarded-User]
+    mcp-bearer-auth:
+      forwardAuth:
+        # Answers 202 for a valid token and 401 otherwise, with no redirect.
+        address: http://oauth2-proxy.auth.svc.cluster.local:4180/oauth2/auth
+        authResponseHeaders: [X-Auth-Request-User, X-Auth-Request-Email]
+    mcp-ratelimit:
+      rateLimit:
+        average: 30
+        burst: 60
+        period: 1m
+
+mcp:
+  ingress:
+    enabled: true                       # https://snowstorm.example.com/mcp
