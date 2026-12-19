@@ -1,12 +1,20 @@
-# Layered values, part 2 of 2: production behind Traefik, with a native
-# IngressRoute and Middlewares the chart creates. Layer on
+# Layered values, part 2 of 2: production behind Traefik. Layer on
 # values-layered-base.yaml. Only what differs from the base is here.
 #
-# People (browser, API, FHIR) log in through Keycloak with
-# traefik-forward-auth. Agents can't follow a login redirect, so /mcp checks
-# a Keycloak bearer token instead (client-credentials grant) through
-# oauth2-proxy run with --skip-jwt-bearer-tokens, and is rate limited.
-# Both auth services are assumed to run in the "auth" namespace.
+# Where things are set:
+# - The public host name is ingressRoute.host below. The chart writes it
+#   into the IngressRoute rule, Host(`snowstorm.example.com`). Middlewares
+#   have no host of their own: they run on the routes that list them.
+# - Login for people (browser, API, FHIR) is a Traefik ForwardAuth to
+#   traefik-forward-auth. That proxy, and nothing else, has to run in this
+#   cluster (here in the "auth" namespace), because Traefik calls it by its
+#   Service address for every request. Keycloak can run anywhere the proxy
+#   can reach: in this cluster or not, it's only the proxy's OIDC issuer URL.
+#
+# The MCP server stays private: an LLM chat front such as Open WebUI, running
+# in this cluster, calls it directly at
+# http://snowstorm-mcp.terminology.svc:8000/mcp. To reach it from outside the
+# cluster too, see "Traefik IngressRoute" in the chart README.
 
 snowstorm:
   readOnly: true             # load SNOMED CT first: read-only blocks imports
@@ -17,35 +25,30 @@ elasticsearch:
 
 networkPolicy:
   ingressControllerNamespace: traefik   # kube-system on k3s
+  # Lets Open WebUI's pods, in the "open-webui" namespace, call the MCP
+  # server. Nothing else outside this namespace can.
+  extraMcpIngressFrom:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: open-webui
 
 ingressRoute:
   enabled: true
-  host: snowstorm.example.com
+  host: snowstorm.example.com           # the public URL
   entryPoints: [websecure]
   tls:
     secretName: snowstorm-tls
-  middlewares:                          # people: browser, API, FHIR
+  middlewares:                          # login for people
     - name: keycloak-forward-auth
-  mcpMiddlewares:                       # agents: /mcp, in this order
-    - name: mcp-ratelimit
-    - name: mcp-bearer-auth
-  middlewareDefinitions:
+  middlewareDefinitions:                # created by the chart, in this namespace
     keycloak-forward-auth:
       forwardAuth:
+        # traefik-forward-auth's Service, configured with your Keycloak realm
+        # as its OIDC issuer (see the chart README).
         address: http://traefik-forward-auth.auth.svc.cluster.local:4181
         trustForwardHeader: true
         authResponseHeaders: [X-Forwarded-User]
-    mcp-bearer-auth:
-      forwardAuth:
-        # Answers 202 for a valid token and 401 otherwise, with no redirect.
-        address: http://oauth2-proxy.auth.svc.cluster.local:4180/oauth2/auth
-        authResponseHeaders: [X-Auth-Request-User, X-Auth-Request-Email]
-    mcp-ratelimit:
-      rateLimit:
-        average: 30
-        burst: 60
-        period: 1m
 
 mcp:
   ingress:
-    enabled: true                       # https://snowstorm.example.com/mcp
+    enabled: false                      # private: in-cluster clients only

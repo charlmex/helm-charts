@@ -2,6 +2,16 @@
 
 All notable changes to this chart. The chart follows [Semantic Versioning](https://semver.org/); `appVersion` tracks the default Snowstorm image.
 
+## 1.2.1
+
+Docs and examples only; templates are unchanged.
+
+- New README section, "Connecting an LLM (Open WebUI)".
+- The Traefik README section now explains IngressRoute, Middleware and auth proxy roles, where the host is set, and what has to run in the cluster.
+- New README section, "Open WebUI outside the cluster". It compares publishing `/mcp` through the chart with running the MCP server on the VM, and covers both.
+- New optional third layer, `values-layered-mcp-public.yaml`. It publishes `/mcp` on the Traefik host for one VM, with an IP allow list and a rate limit.
+- Both layered overlays keep `/mcp` private (`mcp.ingress.enabled: false`) and let an `open-webui` namespace reach it through `networkPolicy.extraMcpIngressFrom`. Publishing `/mcp` with bearer auth is shown in the README.
+
 ## 1.2.0
 
 - Traefik IngressRoute, `ingressRoute.enabled`, as an alternative to the Ingress (the chart refuses both at once). `/mcp` gets its own route and `ingressRoute.mcpMiddlewares`, so agents can use bearer tokens while people log in through the browser.

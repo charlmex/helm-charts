@@ -1,0 +1,35 @@
+# Layered values, optional part 3: publish the MCP server for clients outside
+# the cluster, such as Open WebUI in Docker on a VM. Layer it last, on the
+# base and the Traefik overlay:
+#
+#   -f values-layered-base.yaml -f values-layered-traefik.yaml \
+#   -f values-layered-mcp-public.yaml
+#
+# The MCP server then shares the Snowstorm host under /mcp: with
+# ingressRoute.host snowstorm.example.com it's
+#   https://snowstorm.example.com/mcp
+#
+# Clients are programs, so /mcp skips the Keycloak login that people get on
+# the main route. Instead it accepts only the VM's address and is rate
+# limited. Traefik must see the real client IP: with a cloud load balancer in
+# front, set externalTrafficPolicy: Local on Traefik's Service (or use the
+# PROXY protocol), or every request appears to come from the load balancer.
+
+ingressRoute:
+  mcpMiddlewares:
+    - name: mcp-allow-vm
+    - name: mcp-ratelimit
+  middlewareDefinitions:            # merged with the Traefik overlay's
+    mcp-allow-vm:
+      ipAllowList:
+        sourceRange:
+          - 203.0.113.10/32         # the VM running Open WebUI
+    mcp-ratelimit:
+      rateLimit:
+        average: 30
+        burst: 60
+        period: 1m
+
+mcp:
+  ingress:
+    enabled: true
