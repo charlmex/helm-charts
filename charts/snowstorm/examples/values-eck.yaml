@@ -8,7 +8,7 @@
 #   metadata:
 #     name: snowstorm
 #   spec:
-#     version: 8.19.8          # 8.x for Snowstorm 11; 9.5.5+ for Snowstorm 12
+#     version: 9.5.5           # 9.5.5+ for Snowstorm 12; 8.x for Snowstorm 11
 #     http:
 #       tls:
 #         selfSignedCertificate:
@@ -31,7 +31,7 @@
 
 snowstorm:
   image:
-    tag: "11.0.0"
+    tag: "12.0.1"
 
 elasticsearch:
   enabled: false

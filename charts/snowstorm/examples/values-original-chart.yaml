@@ -9,8 +9,10 @@
 
 snowstorm:
   image:
-    # 10.4.2 is what the original install ran. 11.0.0 also runs on
-    # Elasticsearch 8, so it is a safe next step; 12.x needs Elasticsearch 9.
+    # Stays on the Elasticsearch 8 line so an existing index keeps working.
+    # 10.4.2 is what the original install ran; 11.0.0 is the newest release
+    # for Elasticsearch 8. Snowstorm 12 needs Elasticsearch 9: upgrade the
+    # cluster first (see README, "Snowstorm and Elasticsearch versions").
     tag: "10.4.2"
   contextPath: /snowstorm/snomed-ct
   # Blocks imports. Turn off (or use a second, writable release) to load a

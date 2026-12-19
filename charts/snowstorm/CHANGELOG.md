@@ -6,7 +6,7 @@ All notable changes to this chart. The chart follows [Semantic Versioning](https
 
 First release.
 
-- Snowstorm 11.0.0 with Elasticsearch 8.19.8 as a single-node StatefulSet, or an external cluster such as ECK, with the password mounted from a Secret as a file.
+- Snowstorm 12.0.1 with Elasticsearch 9.5.5 as a single-node StatefulSet, or an external cluster such as ECK, with the password mounted from a Secret as a file.
 - Optional SNOMED CT browser, Ingress and NodePort Services.
 - Storage on the cluster's default StorageClass, 30Gi by default, with class, size and access modes configurable.
 - JVM heaps derived from the memory limits.

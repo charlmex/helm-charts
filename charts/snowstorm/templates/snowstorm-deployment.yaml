@@ -98,7 +98,7 @@ spec:
             - {{ . | quote }}
             {{- end }}
           env:
-            # The java.util add-opens is required by the 11.x image on Java 25
+            # The java.util add-opens is required by the 11.x and 12.x images on Java 25
             # (Spring Data Elasticsearch reflects into TimeZone); harmless on
             # older images.
             - name: JDK_JAVA_OPTIONS

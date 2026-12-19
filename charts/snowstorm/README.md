@@ -1,6 +1,6 @@
 # snowstorm
 
-![Version: 1.0.0](https://img.shields.io/badge/Version-1.0.0-informational?style=flat-square) ![AppVersion: 11.0.0](https://img.shields.io/badge/AppVersion-11.0.0-informational?style=flat-square)
+![Version: 1.0.0](https://img.shields.io/badge/Version-1.0.0-informational?style=flat-square) ![AppVersion: 12.0.1](https://img.shields.io/badge/AppVersion-12.0.1-informational?style=flat-square)
 
 A Helm chart for [Snowstorm](https://github.com/IHTSDO/snowstorm), the open-source SNOMED CT terminology server from SNOMED International, with its Elasticsearch datastore and the optional [SNOMED CT browser](https://github.com/IHTSDO/sct-browser-frontend).
 
@@ -79,7 +79,7 @@ kubectl -n terminology delete pvc data-my-snowstorm-es-0
 | Name | Description | Default |
 |---|---|---|
 | `snowstorm.image.repository` | Image repository | `snomedinternational/snowstorm` |
-| `snowstorm.image.tag` | Image tag. Must match the Elasticsearch major, see [Versions](#snowstorm-and-elasticsearch-versions) | `11.0.0` |
+| `snowstorm.image.tag` | Image tag. Must match the Elasticsearch major, see [Versions](#snowstorm-and-elasticsearch-versions) | `12.0.1` |
 | `snowstorm.image.digest` | Image digest. Overrides the tag when set | `""` |
 | `snowstorm.replicas` | Replicas. Keep at 1 unless `readOnly` is true | `1` |
 | `snowstorm.contextPath` | Servlet context path, e.g. `/snowstorm/snomed-ct` | `""` |
@@ -109,7 +109,7 @@ kubectl -n terminology delete pvc data-my-snowstorm-es-0
 | `elasticsearch.external.existingSecret` | Secret holding the password | `""` |
 | `elasticsearch.external.existingSecretPasswordKey` | Key in that Secret | `""` |
 | `elasticsearch.image.repository` | Image repository | `docker.elastic.co/elasticsearch/elasticsearch` |
-| `elasticsearch.image.tag` | Image tag | `8.19.8` |
+| `elasticsearch.image.tag` | Image tag | `9.5.5` |
 | `elasticsearch.heapSize` | JVM heap. Keep it at about half the memory limit | `2g` |
 | `elasticsearch.resources` | Resources | `requests: {cpu: 500m, memory: 4Gi}`, `limits: {memory: 4Gi}` |
 | `elasticsearch.persistence.size` | Volume size | `30Gi` |
@@ -151,12 +151,12 @@ kubectl -n terminology delete pvc data-my-snowstorm-es-0
 
 Set the two image tags together. Snowstorm only works with one Elasticsearch major:
 
-| Snowstorm | Elasticsearch |
-|---|---|
-| 10.1 to 11.x | 8.11.1 or later 8.x |
-| 12.x | 9.5.5 or later |
+| Snowstorm | Elasticsearch | Chart values |
+|---|---|---|
+| 12.x (default) | 9.5.5 or later | defaults |
+| 10.1 to 11.x | 8.11.1 or later 8.x | `snowstorm.image.tag=11.0.0`, `elasticsearch.image.tag=8.19.8` |
 
-See the [Snowstorm changelog](https://github.com/IHTSDO/snowstorm/blob/master/CHANGELOG.md) before you upgrade across a major.
+New installs should use the defaults. If you already have an index on Elasticsearch 8, stay on Snowstorm 11 until you have upgraded the cluster: Elasticsearch 9 can't read some indices that Elasticsearch 8 can, and the upgrade is one-way. Follow the upstream [Elasticsearch 9 upgrade guide](https://github.com/IHTSDO/snowstorm/blob/master/docs/elasticsearch9-upgrade.md), and see the [Snowstorm changelog](https://github.com/IHTSDO/snowstorm/blob/master/CHANGELOG.md) before you upgrade across a major.
 
 ### Storage
 

@@ -5,7 +5,7 @@ description: >-
   Elasticsearch datastore and the optional SNOMED CT browser.
 type: application
 version: 1.0.0
-appVersion: "11.0.0"
+appVersion: "12.0.1"
 kubeVersion: ">=1.25.0-0"
 home: https://github.com/charlmex/helm-charts/tree/main/charts/snowstorm
 maintainers:
@@ -28,9 +28,9 @@ annotations:
       url: https://github.com/IHTSDO/snowstorm/tree/master/docs
   artifacthub.io/images: |
     - name: snowstorm
-      image: snomedinternational/snowstorm:11.0.0
+      image: snomedinternational/snowstorm:12.0.1
     - name: elasticsearch
-      image: docker.elastic.co/elasticsearch/elasticsearch:8.19.8
+      image: docker.elastic.co/elasticsearch/elasticsearch:9.5.5
     - name: curl
       image: curlimages/curl:8.23.0
     - name: snomedct-browser

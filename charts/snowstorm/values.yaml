@@ -17,10 +17,10 @@ imagePullSecrets: []
 snowstorm:
   image:
     repository: snomedinternational/snowstorm
-    # Snowstorm 11.x needs Elasticsearch 8 (8.11.1 or later).
     # Snowstorm 12.x needs Elasticsearch 9.5.5 or later and cannot talk to 8.x.
-    # Upgrade Elasticsearch first if you move to 12. See README.
-    tag: "11.0.0"
+    # Snowstorm 10.1 to 11.x need Elasticsearch 8 (8.11.1 or later): set both
+    # tags together if you pin an older Snowstorm. See README.
+    tag: "12.0.1"
     digest: ""
     pullPolicy: IfNotPresent
 
@@ -122,8 +122,8 @@ elasticsearch:
 
   image:
     repository: docker.elastic.co/elasticsearch/elasticsearch
-    # Must match the Snowstorm major: 8.x for Snowstorm 11, 9.5.5+ for 12.
-    tag: "8.19.8"
+    # Must match the Snowstorm major: 9.5.5+ for Snowstorm 12, 8.x for 10.1-11.
+    tag: "9.5.5"
     digest: ""
     pullPolicy: IfNotPresent
 
