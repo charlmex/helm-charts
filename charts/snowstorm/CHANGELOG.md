@@ -2,6 +2,15 @@
 
 All notable changes to this chart. The chart follows [Semantic Versioning](https://semver.org/); `appVersion` tracks the default Snowstorm image.
 
+## 1.2.0
+
+- Traefik IngressRoute, `ingressRoute.enabled`, as an alternative to the Ingress (the chart refuses both at once). `/mcp` gets its own route and `ingressRoute.mcpMiddlewares`, so agents can use bearer tokens while people log in through the browser.
+- `ingressRoute.middlewareDefinitions` lets the chart create the Traefik Middlewares, or reference ones you already run.
+- `mcp.ingress.enabled` now routes `/mcp` on whichever of the Ingress or IngressRoute is on.
+- Layered examples: `values-layered-base.yaml` with `values-layered-nginx.yaml` or `values-layered-traefik.yaml`, plus an Argo CD Application in the README. CI lints and schema-checks each combination, CRDs included.
+
+Nothing changes for existing installs.
+
 ## 1.1.0
 
 - Optional MCP server, `mcp.enabled`, off by default. It runs SNOMED International's [snowstorm-mcp-server](https://github.com/IHTSDO/snowstorm-mcp-server) against this release's Snowstorm so LLM clients and agents can look up, search, validate and navigate SNOMED CT. It comes with its own Service, NetworkPolicy, `helm test` and an optional `/mcp` path on the Ingress, and runs under `restricted` Pod Security.

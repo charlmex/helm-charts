@@ -5,7 +5,7 @@ description: >-
   Elasticsearch datastore, the optional SNOMED CT browser and an optional
   MCP server for LLM clients.
 type: application
-version: 1.1.0
+version: 1.2.0
 appVersion: "12.0.1"
 kubeVersion: ">=1.25.0-0"
 home: https://github.com/charlmex/helm-charts/tree/main/charts/snowstorm
@@ -23,6 +23,7 @@ keywords:
   - healthcare
   - mcp
   - llm
+  - traefik
 annotations:
   artifacthub.io/category: database
   artifacthub.io/links: |
@@ -43,4 +44,6 @@ annotations:
       image: ghcr.io/charlmex/snowstorm-mcp-server:1.0.0-494377c
   artifacthub.io/changes: |
     - kind: added
-      description: Optional MCP server (mcp.enabled) so LLM clients can query SNOMED CT through Snowstorm
+      description: Traefik IngressRoute (ingressRoute.enabled) with separate middlewares for /mcp, and optional chart-created Middlewares
+    - kind: added
+      description: Layered example values (shared base plus nginx and Traefik overlays) and an Argo CD Application example

@@ -1,0 +1,32 @@
+# Layered values, part 2 of 2: production behind ingress-nginx. Layer on
+# values-layered-base.yaml. Only what differs from the base is here.
+
+snowstorm:
+  readOnly: true             # load SNOMED CT first: read-only blocks imports
+
+elasticsearch:
+  persistence:
+    size: 50Gi
+
+networkPolicy:
+  ingressControllerNamespace: ingress-nginx
+
+ingress:
+  enabled: true
+  className: nginx
+  host: snowstorm.example.com
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt
+    # The MCP server has no auth of its own. nginx applies these to every
+    # path on the Ingress, /mcp included; to give agents bearer tokens
+    # instead of a login redirect, use oauth2-proxy with
+    # --skip-jwt-bearer-tokens, or the Traefik overlay's per-route auth.
+    nginx.ingress.kubernetes.io/auth-url: https://auth.example.com/oauth2/auth
+    nginx.ingress.kubernetes.io/auth-signin: https://auth.example.com/oauth2/start?rd=$scheme://$host$escaped_request_uri
+  tls:
+    - secretName: snowstorm-tls
+      hosts: [snowstorm.example.com]
+
+mcp:
+  ingress:
+    enabled: true            # https://snowstorm.example.com/mcp
