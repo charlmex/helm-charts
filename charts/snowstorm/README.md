@@ -1,6 +1,6 @@
 # snowstorm
 
-![Version: 1.2.0](https://img.shields.io/badge/Version-1.2.0-informational?style=flat-square) ![AppVersion: 12.0.1](https://img.shields.io/badge/AppVersion-12.0.1-informational?style=flat-square)
+![Version: 1.2.1](https://img.shields.io/badge/Version-1.2.1-informational?style=flat-square) ![AppVersion: 12.0.1](https://img.shields.io/badge/AppVersion-12.0.1-informational?style=flat-square)
 
 A Helm chart for [Snowstorm](https://github.com/IHTSDO/snowstorm), the open-source SNOMED CT terminology server from SNOMED International, with its Elasticsearch datastore, the optional [SNOMED CT browser](https://github.com/IHTSDO/sct-browser-frontend) and an optional [MCP server](https://github.com/IHTSDO/snowstorm-mcp-server) for LLM clients.
 
@@ -16,7 +16,7 @@ helm install snowstorm charlmex/snowstorm -n terminology --create-namespace
 Or straight from the OCI registry:
 
 ```bash
-helm install snowstorm oci://ghcr.io/charlmex/charts/snowstorm --version 1.2.0 -n terminology --create-namespace
+helm install snowstorm oci://ghcr.io/charlmex/charts/snowstorm --version 1.2.1 -n terminology --create-namespace
 ```
 
 ## Introduction
@@ -275,43 +275,72 @@ To publish it, turn on the Ingress or the Traefik IngressRoute, and `mcp.ingress
 
 `helm test` checks that the server answers an MCP `tools/list` request. It runs under the `restricted` Pod Security Standard, with a read-only root filesystem.
 
+### Connecting an LLM (Open WebUI)
+
+Snowstorm has no chat or LLM of its own. It's a terminology API, and the SNOMED CT browser is a search UI. The conversation happens in your chat front end. When the model needs SNOMED CT, it calls the MCP server's tools (search, lookup, validate, subsumption, hierarchy, ECL), and those query Snowstorm.
+
+```
+user ⇄ Open WebUI ⇄ LLM
+           │ tool calls (MCP, Streamable HTTP)
+           ▼
+     snowstorm-mcp ──▶ Snowstorm API ──▶ Elasticsearch
+```
+
+[Open WebUI](https://docs.openwebui.com/features/extensibility/mcp) (v0.6.31 or later) speaks MCP over Streamable HTTP natively, and its backend makes the calls, so with both in one cluster no Ingress is needed:
+
+1. Install the chart with `mcp.enabled: true`, and let Open WebUI's namespace reach the server:
+   ```yaml
+   networkPolicy:
+     extraMcpIngressFrom:
+       - namespaceSelector:
+           matchLabels:
+             kubernetes.io/metadata.name: open-webui
+   ```
+2. In Open WebUI, go to **Admin Settings → Integrations** and add a server:
+   - **Type**: MCP (Streamable HTTP)
+   - **URL**: `http://<release>-mcp.<namespace>.svc.cluster.local:8000/mcp`, e.g. `http://snowstorm-mcp.terminology.svc.cluster.local:8000/mcp`
+   - **Auth**: None. The NetworkPolicy is the boundary.
+3. In a chat, enable the Snowstorm tools under **+ → Integrations → Tools**, or attach them to a model as default tools. Use a model that supports tool calling.
+4. Ask something like *"What's the SNOMED CT code for type 2 diabetes, and is it a kind of diabetes mellitus?"*. The model should call `snowstorm_search_concepts` and `snomed_subsumes` rather than answer from memory.
+
+If Open WebUI runs outside the cluster, publish `/mcp` behind a bearer-token Middleware (see below) and use **Auth: Bearer** with a key the proxy accepts. Other MCP clients (Claude Desktop, IDE agents, custom agents) connect the same way, to the same URL.
+
 ### Traefik IngressRoute
 
-On Traefik (the default on k3s), `ingressRoute.enabled: true` creates a native IngressRoute instead of an Ingress. It has two routes: `/mcp` to the MCP server when `mcp.ingress.enabled` is on, and everything else to the browser (or the API when the browser is off). Each route has its own middlewares. That matters for auth: people can log in through a browser redirect, but an agent can't follow one, so `/mcp` usually checks a bearer token instead.
+On Traefik (the default on k3s), `ingressRoute.enabled: true` creates a Traefik IngressRoute instead of a Kubernetes Ingress. Three parts work together:
 
-The chart can create the Middlewares too, from `ingressRoute.middlewareDefinitions`, or you can reference ones you already run. Keep them in the release's namespace: Traefik ignores Middlewares from other namespaces unless it runs with `allowCrossNamespace=true`.
+- **IngressRoute**: matches requests for `ingressRoute.host` and sends them to a Service. The host is the only place a host name is set: the chart turns it into the rule ``Host(`snowstorm.example.com`)``.
+- **Middleware**: a step Traefik runs before passing a request on, such as an auth check or a rate limit. A Middleware has no host of its own. It applies to whichever route lists it: `ingressRoute.middlewares` for the main route, `ingressRoute.mcpMiddlewares` for `/mcp`.
+- **The auth proxy** a ForwardAuth Middleware calls. Traefik sends it each request's headers. A 2xx lets the request through; anything else is returned to the caller.
+
+The chart creates the Middlewares listed in `ingressRoute.middlewareDefinitions`, in the release's namespace, or you can reference ones you already run. Traefik ignores Middlewares from other namespaces unless it runs with `allowCrossNamespace=true`.
+
+**What runs where.** A ForwardAuth address is a URL Traefik calls for every request, so the examples point at an auth proxy's Service in the same cluster (`traefik-forward-auth` in the `auth` namespace). Keycloak itself doesn't need to be in the cluster: the proxy only needs to reach its issuer URL, for example `https://keycloak.example.com/realms/<realm>`.
+
+**People.** [`values-layered-traefik.yaml`](examples/values-layered-traefik.yaml) protects the browser, API and FHIR with a Keycloak login through traefik-forward-auth.
+
+**`/mcp` is private by default.** An LLM front end in the cluster, such as Open WebUI, calls the MCP server's Service directly, so `mcp.ingress.enabled` stays `false` and `networkPolicy.extraMcpIngressFrom` lets only that front end's namespace in. Publish `/mcp` only when a client outside the cluster needs it. That client is a program and can't follow a login redirect, so `/mcp` gets its own Middlewares, checking a bearer token instead:
 
 ```yaml
 ingressRoute:
-  enabled: true
-  host: snowstorm.example.com
-  tls:
-    secretName: snowstorm-tls
-  middlewares:
-    - name: keycloak-forward-auth      # people: Keycloak login
   mcpMiddlewares:
     - name: mcp-ratelimit
-    - name: mcp-bearer-auth            # agents: Keycloak bearer token
+    - name: mcp-bearer-auth
   middlewareDefinitions:
-    keycloak-forward-auth:
-      forwardAuth:
-        address: http://traefik-forward-auth.auth.svc.cluster.local:4181
-        trustForwardHeader: true
-        authResponseHeaders: [X-Forwarded-User]
     mcp-bearer-auth:
       forwardAuth:
+        # oauth2-proxy run with --skip-jwt-bearer-tokens against your Keycloak
+        # realm: 202 for a valid token, 401 otherwise, never a redirect.
         address: http://oauth2-proxy.auth.svc.cluster.local:4180/oauth2/auth
         authResponseHeaders: [X-Auth-Request-User, X-Auth-Request-Email]
     mcp-ratelimit:
       rateLimit: {average: 30, burst: 60, period: 1m}
-networkPolicy:
-  ingressControllerNamespace: traefik  # kube-system on k3s
 mcp:
   ingress:
-    enabled: true
+    enabled: true          # https://snowstorm.example.com/mcp
 ```
 
-`mcp-bearer-auth` assumes oauth2-proxy runs with `--skip-jwt-bearer-tokens` against your Keycloak realm, so it answers a valid token with 202 and anything else with 401, never a redirect. Agents get a token through the client-credentials grant. The chart needs Traefik's CRDs (`traefik.io/v1alpha1`) installed.
+Clients then get a token from Keycloak with the client-credentials grant. The `/mcp` rule is longer than the host-only rule, so Traefik matches it first. The chart needs Traefik's CRDs (`traefik.io/v1alpha1`) installed.
 
 ### Layered values and Argo CD
 
@@ -320,8 +349,8 @@ The examples include a layered setup that deploys everything (Snowstorm, Elastic
 | File | Holds |
 |---|---|
 | [`values-layered-base.yaml`](examples/values-layered-base.yaml) | Shared by every environment: sizing, the browser, the MCP server and its guards |
-| [`values-layered-nginx.yaml`](examples/values-layered-nginx.yaml) | Production behind ingress-nginx, with cert-manager and oauth2-proxy |
-| [`values-layered-traefik.yaml`](examples/values-layered-traefik.yaml) | Production behind Traefik: IngressRoute, Keycloak login for people, bearer tokens and a rate limit for `/mcp` |
+| [`values-layered-nginx.yaml`](examples/values-layered-nginx.yaml) | Production behind ingress-nginx: cert-manager TLS and an oauth2-proxy login. MCP stays private for Open WebUI |
+| [`values-layered-traefik.yaml`](examples/values-layered-traefik.yaml) | Production behind Traefik: IngressRoute and a Keycloak login Middleware. MCP stays private for Open WebUI |
 
 ```bash
 helm install snowstorm charlmex/snowstorm -n terminology --create-namespace \
@@ -344,7 +373,7 @@ spec:
   sources:
     - repoURL: https://charlmex.github.io/helm-charts
       chart: snowstorm
-      targetRevision: 1.2.0
+      targetRevision: 1.2.1
       helm:
         valueFiles:
           - $values/deploy/snowstorm/values-layered-base.yaml

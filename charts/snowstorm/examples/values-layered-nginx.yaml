@@ -10,6 +10,12 @@ elasticsearch:
 
 networkPolicy:
   ingressControllerNamespace: ingress-nginx
+  # Lets Open WebUI's pods, in the "open-webui" namespace, call the MCP
+  # server in-cluster. Nothing else outside this namespace can.
+  extraMcpIngressFrom:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: open-webui
 
 ingress:
   enabled: true
@@ -17,10 +23,8 @@ ingress:
   host: snowstorm.example.com
   annotations:
     cert-manager.io/cluster-issuer: letsencrypt
-    # The MCP server has no auth of its own. nginx applies these to every
-    # path on the Ingress, /mcp included; to give agents bearer tokens
-    # instead of a login redirect, use oauth2-proxy with
-    # --skip-jwt-bearer-tokens, or the Traefik overlay's per-route auth.
+    # Login for people through oauth2-proxy (with Keycloak, or any OIDC
+    # provider, as its issuer).
     nginx.ingress.kubernetes.io/auth-url: https://auth.example.com/oauth2/auth
     nginx.ingress.kubernetes.io/auth-signin: https://auth.example.com/oauth2/start?rd=$scheme://$host$escaped_request_uri
   tls:
@@ -29,4 +33,6 @@ ingress:
 
 mcp:
   ingress:
-    enabled: true            # https://snowstorm.example.com/mcp
+    # Private: Open WebUI calls it in-cluster. nginx would put the login
+    # redirect above in front of /mcp too, which agents can't follow.
+    enabled: false
