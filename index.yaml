@@ -4,6 +4,58 @@ entries:
   - annotations:
       artifacthub.io/category: database
       artifacthub.io/changes: |
+        - kind: changed
+          description: Layered examples keep the MCP server private for an in-cluster Open WebUI; clearer Traefik comments
+        - kind: added
+          description: README sections on connecting Open WebUI in or outside the cluster, and an overlay that publishes /mcp for a VM
+      artifacthub.io/images: |
+        - name: snowstorm
+          image: snomedinternational/snowstorm:12.0.1
+        - name: elasticsearch
+          image: docker.elastic.co/elasticsearch/elasticsearch:9.5.5
+        - name: curl
+          image: curlimages/curl:8.23.0
+        - name: snomedct-browser
+          image: snomedinternational/snomedct-browser:latest
+        - name: snowstorm-mcp-server
+          image: ghcr.io/charlmex/snowstorm-mcp-server:1.0.0-494377c
+      artifacthub.io/links: |
+        - name: Snowstorm
+          url: https://github.com/IHTSDO/snowstorm
+        - name: Snowstorm documentation
+          url: https://github.com/IHTSDO/snowstorm/tree/master/docs
+    apiVersion: v2
+    appVersion: 12.0.1
+    created: "2026-12-19T01:57:19.462782911Z"
+    description: Snowstorm SNOMED CT terminology server (REST and FHIR R4) with its
+      Elasticsearch datastore, the optional SNOMED CT browser and an optional MCP
+      server for LLM clients.
+    digest: 1d40bd524c1fd14fe2032bd41643f98b641c0f143f5519269d1a3f9f0a26450c
+    home: https://github.com/charlmex/helm-charts/tree/main/charts/snowstorm
+    keywords:
+    - snomed-ct
+    - fhir
+    - terminology
+    - healthcare
+    - mcp
+    - llm
+    - traefik
+    kubeVersion: '>=1.25.0-0'
+    maintainers:
+    - name: charlmex
+      url: https://github.com/charlmex
+    name: snowstorm
+    sources:
+    - https://github.com/IHTSDO/snowstorm
+    - https://github.com/IHTSDO/sct-browser-frontend
+    - https://github.com/IHTSDO/snowstorm-mcp-server
+    type: application
+    urls:
+    - https://github.com/charlmex/helm-charts/releases/download/snowstorm-1.2.1/snowstorm-1.2.1.tgz
+    version: 1.2.1
+  - annotations:
+      artifacthub.io/category: database
+      artifacthub.io/changes: |
         - kind: added
           description: Traefik IngressRoute (ingressRoute.enabled) with separate middlewares for /mcp, and optional chart-created Middlewares
         - kind: added
@@ -145,4 +197,4 @@ entries:
     urls:
     - https://github.com/charlmex/helm-charts/releases/download/snowstorm-1.0.0/snowstorm-1.0.0.tgz
     version: 1.0.0
-generated: "2026-12-19T01:07:45.877769905Z"
+generated: "2026-12-19T01:57:19.462794799Z"
