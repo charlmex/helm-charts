@@ -303,7 +303,58 @@ user ⇄ Open WebUI ⇄ LLM
 3. In a chat, enable the Snowstorm tools under **+ → Integrations → Tools**, or attach them to a model as default tools. Use a model that supports tool calling.
 4. Ask something like *"What's the SNOMED CT code for type 2 diabetes, and is it a kind of diabetes mellitus?"*. The model should call `snowstorm_search_concepts` and `snomed_subsumes` rather than answer from memory.
 
-If Open WebUI runs outside the cluster, publish `/mcp` behind a bearer-token Middleware (see below) and use **Auth: Bearer** with a key the proxy accepts. Other MCP clients (Claude Desktop, IDE agents, custom agents) connect the same way, to the same URL.
+Other MCP clients (Claude Desktop, IDE agents, custom agents) connect the same way, to the same URL.
+
+### Open WebUI outside the cluster
+
+Many teams run Open WebUI, and often their other MCP servers too, in Docker on a VM rather than in Kubernetes. There are two ways to connect it. Neither changes how Snowstorm itself is deployed.
+
+| | A. The chart publishes `/mcp` | B. The MCP server runs on the VM |
+|---|---|---|
+| Where the MCP server runs | In the cluster, next to Snowstorm (`mcp.enabled: true`) | In Docker on the VM, next to your other MCPs (`mcp.enabled: false`) |
+| What crosses the network | Open WebUI → `https://<host>/mcp` | MCP server → Snowstorm's API |
+| What the cluster must expose | `/mcp` on the existing host, locked to the VM | Snowstorm's API to the VM, without an interactive login |
+| Upgrades | With the chart | You update the container |
+| Suits | Teams that want one chart to own everything | Teams that manage all MCPs in one place |
+
+**A. Publish `/mcp` through the chart.** There's no separate host name: the MCP server shares Snowstorm's host under `/mcp`. With `ingressRoute.host: snowstorm.example.com` (or `ingress.host` on nginx) the URL is `https://snowstorm.example.com/mcp`. Layer [`values-layered-mcp-public.yaml`](examples/values-layered-mcp-public.yaml) on top of the Traefik overlay. It turns on `mcp.ingress.enabled` and puts two Middlewares on `/mcp` only: an IP allow list for the VM and a rate limit. People still get the Keycloak login on everything else.
+
+```bash
+helm upgrade --install snowstorm charlmex/snowstorm -n terminology \
+  -f values-layered-base.yaml -f values-layered-traefik.yaml -f values-layered-mcp-public.yaml
+```
+
+In Open WebUI: **Admin Settings → Integrations → Add**, Type **MCP (Streamable HTTP)**, URL `https://snowstorm.example.com/mcp`, Auth **None** (the allow list is the check).
+
+Why an IP allow list and not a Keycloak token? Open WebUI's **Bearer** auth sends one fixed key, while Keycloak access tokens expire within minutes. A bearer check (see [Traefik IngressRoute](#traefik-ingressroute)) fits clients that fetch fresh tokens themselves, such as your own agents. For a fixed VM, allowing its address is simpler and doesn't expire. Traefik has to see the VM's real address: behind a cloud load balancer, set `externalTrafficPolicy: Local` on Traefik's Service or use the PROXY protocol. On nginx, the equivalent is the `nginx.ingress.kubernetes.io/whitelist-source-range` annotation, but it applies to the whole Ingress, so Traefik's per-route Middlewares are the cleaner fit here.
+
+**B. Run the MCP server on the VM.** Leave `mcp.enabled: false` and run the same image next to Open WebUI, pointed at Snowstorm's API:
+
+```yaml
+# /opt/snowstorm-mcp/config.yaml
+server_mode: snowstorm
+default_terminology: snomedct
+targets:
+  snowstorm:
+    base_url: https://snowstorm-api.internal.example.com   # see below
+    mode: snowstorm
+    fhir_path: /fhir
+    timeout_seconds: 20
+    auth:
+      mode: none
+```
+
+```bash
+docker run -d --name snowstorm-mcp --restart unless-stopped --memory 512m \
+  --network <open-webui's docker network> \
+  -v /opt/snowstorm-mcp/config.yaml:/app/config.yaml:ro \
+  ghcr.io/charlmex/snowstorm-mcp-server:1.0.0-494377c
+```
+
+In Open WebUI, add `http://snowstorm-mcp:8000/mcp` with Auth **None**. It's reachable only on that Docker network.
+
+The catch is `base_url`. The MCP server calls Snowstorm's REST and FHIR API with no person present, so it can't pass the browser login on the public host. Give the VM its own path to the API: for example an internal load balancer (`snowstorm.service.type: LoadBalancer` with your cloud's internal annotation), or a second host on your ingress controller that only the VM's address may use. If the API needs credentials, the server's `auth` block also supports `basic`, `bearer` and fixed `headers`.
+
 
 ### Traefik IngressRoute
 
@@ -340,7 +391,7 @@ mcp:
     enabled: true          # https://snowstorm.example.com/mcp
 ```
 
-Clients then get a token from Keycloak with the client-credentials grant. The `/mcp` rule is longer than the host-only rule, so Traefik matches it first. The chart needs Traefik's CRDs (`traefik.io/v1alpha1`) installed.
+Clients then get a token from Keycloak with the client-credentials grant and refresh it before it expires. For a client with a fixed key, such as Open WebUI, see [Open WebUI outside the cluster](#open-webui-outside-the-cluster). The `/mcp` rule is longer than the host-only rule, so Traefik matches it first. The chart needs Traefik's CRDs (`traefik.io/v1alpha1`) installed.
 
 ### Layered values and Argo CD
 
@@ -351,6 +402,7 @@ The examples include a layered setup that deploys everything (Snowstorm, Elastic
 | [`values-layered-base.yaml`](examples/values-layered-base.yaml) | Shared by every environment: sizing, the browser, the MCP server and its guards |
 | [`values-layered-nginx.yaml`](examples/values-layered-nginx.yaml) | Production behind ingress-nginx: cert-manager TLS and an oauth2-proxy login. MCP stays private for Open WebUI |
 | [`values-layered-traefik.yaml`](examples/values-layered-traefik.yaml) | Production behind Traefik: IngressRoute and a Keycloak login Middleware. MCP stays private for Open WebUI |
+| [`values-layered-mcp-public.yaml`](examples/values-layered-mcp-public.yaml) | Optional third layer on the Traefik overlay: publishes `/mcp` for an Open WebUI outside the cluster, allow-listed and rate limited |
 
 ```bash
 helm install snowstorm charlmex/snowstorm -n terminology --create-namespace \
