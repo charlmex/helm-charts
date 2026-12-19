@@ -74,6 +74,7 @@ jobs:
           # Snowstorm with every optional component on.
           helm template snowstorm charts/snowstorm -n snowstorm --kube-version "${KUBERNETES_VERSION}" \
             --set browser.enabled=true,ingress.enabled=true,networkPolicy.ingressControllerNamespace=ingress-nginx \
+            --set mcp.enabled=true,mcp.ingress.enabled=true \
             > rendered/snowstorm-browser-ingress.yaml
 
       - name: kubeconform

@@ -18,6 +18,18 @@ Reach the SNOMED CT browser:
   kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "snowstorm.browser.fullname" . }} 8081:{{ .Values.browser.service.port }}
   open http://localhost:8081
 {{- end }}
+{{- if .Values.mcp.enabled }}
+
+MCP server for LLM clients (Streamable HTTP, POST only), in the cluster at:
+  http://{{ include "snowstorm.mcp.fullname" . }}.{{ .Release.Namespace }}.svc:{{ .Values.mcp.service.port }}/mcp
+From your machine:
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "snowstorm.mcp.fullname" . }} 8000:{{ .Values.mcp.service.port }}
+  then add http://localhost:8000/mcp to your MCP client.
+{{- if and .Values.ingress.enabled .Values.mcp.ingress.enabled }}
+Through the Ingress: http{{ if .Values.ingress.tls }}s{{ end }}://{{ .Values.ingress.host }}{{ .Values.mcp.ingress.path }}
+It has no authentication of its own; put auth in front of it before exposing it widely.
+{{- end }}
+{{- end }}
 {{- if .Values.ingress.enabled }}
 
 Public URL: http{{ if .Values.ingress.tls }}s{{ end }}://{{ .Values.ingress.host }}
