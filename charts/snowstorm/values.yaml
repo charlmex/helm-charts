@@ -231,6 +231,98 @@ browser:
   tolerations: []
   affinity: {}
 
+mcp:
+  # An MCP (Model Context Protocol) server that lets LLM clients and agents
+  # look up, search, validate and navigate SNOMED CT through this Snowstorm.
+  # It is SNOMED International's own server
+  # (https://github.com/IHTSDO/snowstorm-mcp-server), served over Streamable
+  # HTTP at /mcp on port 8000. Read-only: it never imports or edits content.
+  enabled: false
+
+  image:
+    # SNOMED International publishes its image privately, so this one is
+    # rebuilt unchanged from a pinned upstream commit by
+    # https://github.com/charlmex/Snowstorm-Terminology-Server/tree/main/mcp.
+    # Tag: <upstream version>-<upstream commit>.
+    repository: ghcr.io/charlmex/snowstorm-mcp-server
+    tag: "1.0.0-494377c"
+    digest: ""
+    pullPolicy: IfNotPresent
+
+  # The server is stateless (no MCP sessions), so replicas can be added
+  # without session affinity. Note the guards below apply per replica.
+  replicas: 1
+
+  # Snowstorm base URL the server calls. Leave empty for this release's
+  # in-cluster API Service (contextPath included).
+  snowstormUrl: ""
+  # Per-request timeout for calls to Snowstorm, in seconds.
+  timeoutSeconds: 20
+  # Terminology used when a tool call names none: the lowercased code system
+  # short name, e.g. "snomedct", "snomedct-us", "snomedct-uk".
+  defaultTerminology: snomedct
+
+  # Rate limits and result-size guards. Empty uses the server's defaults
+  # (10 calls per 60s, 3 concurrent backend requests, ...). Keys are the
+  # server's own, e.g. {rate_limit_calls: 60, max_concurrent_requests: 6}.
+  # See the upstream README, "Performance guards".
+  guards: {}
+  # Caps on what one tool call returns, e.g. {max_search_hits: 50}.
+  responseLimits: {}
+
+  # Browser origins allowed to call /mcp (CORS, and the Origin check against
+  # DNS rebinding). Empty keeps the server's default, https://claude.ai and
+  # https://claude.com. Clients that are not browsers send no Origin and are
+  # not affected.
+  corsAllowOrigins: []
+  # Host names the server is reached on, e.g. [mcp.example.com]. Turns on
+  # Host-header validation; any other Host gets HTTP 421. Include every name
+  # clients use, in-cluster Service names too, or they are rejected.
+  allowedHosts: []
+
+  logLevel: INFO
+  # Extra environment variables, in Kubernetes env format.
+  extraEnv: []
+
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    # Upstream runs it with a 512Mi cap so a fault takes down only this pod.
+    limits:
+      memory: 512Mi
+
+  service:
+    type: ClusterIP
+    port: 8000
+    nodePort: ""
+
+  # Adds a path on the chart's Ingress (ingress.enabled must be true) that
+  # sends /mcp on ingress.host to this server. It has no authentication of
+  # its own: put auth in front of it (ingress annotations, an auth proxy)
+  # before exposing it beyond a trusted network.
+  ingress:
+    enabled: false
+    path: /mcp
+    pathType: Prefix
+
+  podSecurityContext:
+    runAsUser: 10001
+    runAsGroup: 10001
+    runAsNonRoot: true
+    seccompProfile:
+      type: RuntimeDefault
+  securityContext:
+    allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
+    capabilities:
+      drop: ["ALL"]
+
+  podAnnotations: {}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
 networkPolicy:
   # Elasticsearch: only this release's Snowstorm pods may reach 9200, and
   # nothing may reach the transport port.
@@ -242,12 +334,16 @@ networkPolicy:
   ingressControllerNamespace: ""
   # More NetworkPolicy peers allowed to call the API on 8080.
   extraApiIngressFrom: []
+  # More NetworkPolicy peers allowed to call the MCP server on 8000, e.g. an
+  # agent running in another namespace.
+  extraMcpIngressFrom: []
 
 ingress:
   enabled: false
   className: ""
   annotations: {}
   # Sends / to the browser when it is enabled, otherwise to the Snowstorm API.
+  # mcp.ingress.enabled adds /mcp for the MCP server on the same host.
   host: snowstorm.example.com
   path: /
   pathType: Prefix

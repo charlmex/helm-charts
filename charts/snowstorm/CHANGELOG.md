@@ -2,6 +2,13 @@
 
 All notable changes to this chart. The chart follows [Semantic Versioning](https://semver.org/); `appVersion` tracks the default Snowstorm image.
 
+## 1.1.0
+
+- Optional MCP server, `mcp.enabled`, off by default. It runs SNOMED International's [snowstorm-mcp-server](https://github.com/IHTSDO/snowstorm-mcp-server) against this release's Snowstorm so LLM clients and agents can look up, search, validate and navigate SNOMED CT. It comes with its own Service, NetworkPolicy, `helm test` and an optional `/mcp` path on the Ingress, and runs under `restricted` Pod Security.
+- New `networkPolicy.extraMcpIngressFrom`.
+
+Nothing changes for existing installs unless `mcp.enabled` is set.
+
 ## 1.0.0
 
 First release.
