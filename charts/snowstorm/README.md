@@ -1,6 +1,6 @@
 # snowstorm
 
-![Version: 1.1.0](https://img.shields.io/badge/Version-1.1.0-informational?style=flat-square) ![AppVersion: 12.0.1](https://img.shields.io/badge/AppVersion-12.0.1-informational?style=flat-square)
+![Version: 1.2.0](https://img.shields.io/badge/Version-1.2.0-informational?style=flat-square) ![AppVersion: 12.0.1](https://img.shields.io/badge/AppVersion-12.0.1-informational?style=flat-square)
 
 A Helm chart for [Snowstorm](https://github.com/IHTSDO/snowstorm), the open-source SNOMED CT terminology server from SNOMED International, with its Elasticsearch datastore, the optional [SNOMED CT browser](https://github.com/IHTSDO/sct-browser-frontend) and an optional [MCP server](https://github.com/IHTSDO/snowstorm-mcp-server) for LLM clients.
 
@@ -16,7 +16,7 @@ helm install snowstorm charlmex/snowstorm -n terminology --create-namespace
 Or straight from the OCI registry:
 
 ```bash
-helm install snowstorm oci://ghcr.io/charlmex/charts/snowstorm --version 1.1.0 -n terminology --create-namespace
+helm install snowstorm oci://ghcr.io/charlmex/charts/snowstorm --version 1.2.0 -n terminology --create-namespace
 ```
 
 ## Introduction
@@ -168,6 +168,14 @@ kubectl -n terminology delete pvc data-my-snowstorm-es-0
 | `ingress.host` | Hostname | `snowstorm.example.com` |
 | `ingress.path` / `pathType` | Path | `/` / `Prefix` |
 | `ingress.tls` | TLS configuration | `[]` |
+| `ingressRoute.enabled` | Create a Traefik IngressRoute instead of the Ingress | `false` |
+| `ingressRoute.host` | Hostname | `snowstorm.example.com` |
+| `ingressRoute.entryPoints` | Traefik entry points | `[websecure]` |
+| `ingressRoute.middlewares` | Middlewares on the main route (browser, API, FHIR) | `[]` |
+| `ingressRoute.mcpMiddlewares` | Middlewares on the `/mcp` route | `[]` |
+| `ingressRoute.middlewareDefinitions` | Middlewares for the chart to create, `name: <Traefik Middleware spec>` | `{}` |
+| `ingressRoute.tls` | Traefik TLS block, `secretName` or `certResolver` | `{}` |
+| `ingressRoute.annotations` | Annotations | `{}` |
 
 ## Configuration and installation details
 
@@ -261,11 +269,95 @@ mcp:
 
 It listens on `http://<release>-mcp.<namespace>.svc:8000/mcp` (Streamable HTTP, POST only). An agent in the cluster can use that URL directly; one in another namespace needs `networkPolicy.extraMcpIngressFrom`. From a laptop, port-forward the Service and add `http://localhost:8000/mcp` to your MCP client.
 
-To publish it, turn on the Ingress and `mcp.ingress.enabled`, which routes `/mcp` on `ingress.host` to the server. **The server has no authentication of its own.** Put auth in front of it (an auth proxy, or your ingress controller's auth annotations) before exposing it outside a trusted network, and remember that SNOMED CT content is licensed by country. If you set `mcp.allowedHosts`, list every name clients use, the in-cluster Service name included, or those requests get HTTP 421 (and `helm test` fails).
+To publish it, turn on the Ingress or the Traefik IngressRoute, and `mcp.ingress.enabled`, which routes `/mcp` on that host to the server. **The server has no authentication of its own.** Put auth in front of it (an auth proxy, or your ingress controller's auth annotations) before exposing it outside a trusted network, and remember that SNOMED CT content is licensed by country. If you set `mcp.allowedHosts`, list every name clients use, the in-cluster Service name included, or those requests get HTTP 421 (and `helm test` fails).
 
 **Image.** SNOMED International's own image of the server is private, so `ghcr.io/charlmex/snowstorm-mcp-server` is rebuilt, unchanged, from a pinned upstream commit by [Snowstorm-Terminology-Server/mcp](https://github.com/charlmex/Snowstorm-Terminology-Server/tree/main/mcp). Its tag is `<upstream version>-<upstream commit>`. To run your own build, set `mcp.image.repository` and `tag`.
 
 `helm test` checks that the server answers an MCP `tools/list` request. It runs under the `restricted` Pod Security Standard, with a read-only root filesystem.
+
+### Traefik IngressRoute
+
+On Traefik (the default on k3s), `ingressRoute.enabled: true` creates a native IngressRoute instead of an Ingress. It has two routes: `/mcp` to the MCP server when `mcp.ingress.enabled` is on, and everything else to the browser (or the API when the browser is off). Each route has its own middlewares. That matters for auth: people can log in through a browser redirect, but an agent can't follow one, so `/mcp` usually checks a bearer token instead.
+
+The chart can create the Middlewares too, from `ingressRoute.middlewareDefinitions`, or you can reference ones you already run. Keep them in the release's namespace: Traefik ignores Middlewares from other namespaces unless it runs with `allowCrossNamespace=true`.
+
+```yaml
+ingressRoute:
+  enabled: true
+  host: snowstorm.example.com
+  tls:
+    secretName: snowstorm-tls
+  middlewares:
+    - name: keycloak-forward-auth      # people: Keycloak login
+  mcpMiddlewares:
+    - name: mcp-ratelimit
+    - name: mcp-bearer-auth            # agents: Keycloak bearer token
+  middlewareDefinitions:
+    keycloak-forward-auth:
+      forwardAuth:
+        address: http://traefik-forward-auth.auth.svc.cluster.local:4181
+        trustForwardHeader: true
+        authResponseHeaders: [X-Forwarded-User]
+    mcp-bearer-auth:
+      forwardAuth:
+        address: http://oauth2-proxy.auth.svc.cluster.local:4180/oauth2/auth
+        authResponseHeaders: [X-Auth-Request-User, X-Auth-Request-Email]
+    mcp-ratelimit:
+      rateLimit: {average: 30, burst: 60, period: 1m}
+networkPolicy:
+  ingressControllerNamespace: traefik  # kube-system on k3s
+mcp:
+  ingress:
+    enabled: true
+```
+
+`mcp-bearer-auth` assumes oauth2-proxy runs with `--skip-jwt-bearer-tokens` against your Keycloak realm, so it answers a valid token with 202 and anything else with 401, never a redirect. Agents get a token through the client-credentials grant. The chart needs Traefik's CRDs (`traefik.io/v1alpha1`) installed.
+
+### Layered values and Argo CD
+
+The examples include a layered setup that deploys everything (Snowstorm, Elasticsearch, the browser and the MCP server): one shared base and one overlay per environment that holds only what differs. Pass the base first, since the last file wins.
+
+| File | Holds |
+|---|---|
+| [`values-layered-base.yaml`](examples/values-layered-base.yaml) | Shared by every environment: sizing, the browser, the MCP server and its guards |
+| [`values-layered-nginx.yaml`](examples/values-layered-nginx.yaml) | Production behind ingress-nginx, with cert-manager and oauth2-proxy |
+| [`values-layered-traefik.yaml`](examples/values-layered-traefik.yaml) | Production behind Traefik: IngressRoute, Keycloak login for people, bearer tokens and a rate limit for `/mcp` |
+
+```bash
+helm install snowstorm charlmex/snowstorm -n terminology --create-namespace \
+  -f values-layered-base.yaml -f values-layered-traefik.yaml
+```
+
+With Argo CD, keep the values files in git and let one Application combine them with the chart (multiple sources):
+
+```yaml
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: snowstorm-prod
+  namespace: argocd
+spec:
+  project: default
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: terminology
+  sources:
+    - repoURL: https://charlmex.github.io/helm-charts
+      chart: snowstorm
+      targetRevision: 1.2.0
+      helm:
+        valueFiles:
+          - $values/deploy/snowstorm/values-layered-base.yaml
+          - $values/deploy/snowstorm/values-layered-traefik.yaml   # last file wins
+    - repoURL: https://github.com/<you>/<your-config-repo>
+      targetRevision: main
+      ref: values
+  syncPolicy:
+    automated: {prune: true, selfHeal: true}
+    syncOptions: [CreateNamespace=true]
+```
+
+A staging environment is one more small overlay and a second Application. Load SNOMED CT before an overlay sets `snowstorm.readOnly: true`, because read-only mode blocks imports.
 
 ### Loading SNOMED CT
 
