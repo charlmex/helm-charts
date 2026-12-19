@@ -1,0 +1,143 @@
+{{- if .Values.mcp.enabled }}
+{{- $m := .Values.mcp }}
+{{- $sel := dict "ctx" . "component" "mcp" }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "snowstorm.mcp.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "snowstorm.labels" $sel | nindent 4 }}
+data:
+  config.yaml: |
+    {{- include "snowstorm.mcp.config" . | nindent 4 }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "snowstorm.mcp.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "snowstorm.labels" $sel | nindent 4 }}
+spec:
+  replicas: {{ $m.replicas }}
+  selector:
+    matchLabels:
+      {{- include "snowstorm.selectorLabels" $sel | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "snowstorm.labels" $sel | nindent 8 }}
+      annotations:
+        # Roll the pods when the config changes.
+        checksum/config: {{ include "snowstorm.mcp.config" . | sha256sum }}
+        {{- with $m.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      automountServiceAccountToken: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- toYaml $m.podSecurityContext | nindent 8 }}
+      containers:
+        - name: mcp
+          image: {{ include "snowstorm.image" $m.image | quote }}
+          imagePullPolicy: {{ $m.image.pullPolicy }}
+          args:
+            - snowstorm-mcp-server
+            - --transport
+            - streamable-http
+            - --log-level
+            - {{ $m.logLevel | upper | quote }}
+          env:
+            - name: SNOWSTORM_MCP_CONFIG
+              value: /etc/snowstorm-mcp/config.yaml
+            - name: FASTMCP_HOST
+              value: "0.0.0.0"
+            - name: FASTMCP_PORT
+              value: "8000"
+            # No .pyc writes on a read-only root filesystem.
+            - name: PYTHONDONTWRITEBYTECODE
+              value: "1"
+            {{- with $m.corsAllowOrigins }}
+            - name: SNOWSTORM_MCP_CORS_ALLOW_ORIGINS
+              value: {{ join "," . | quote }}
+            {{- end }}
+            {{- with $m.allowedHosts }}
+            - name: SNOWSTORM_MCP_ALLOWED_HOSTS
+              value: {{ join "," . | quote }}
+            {{- end }}
+            {{- with $m.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          ports:
+            - name: http
+              containerPort: 8000
+          securityContext:
+            {{- toYaml $m.securityContext | nindent 12 }}
+          resources:
+            {{- toYaml $m.resources | nindent 12 }}
+          # /mcp answers only POST, so the probes use the server's static
+          # /favicon.ico route, as the upstream image's HEALTHCHECK does: a real
+          # HTTP round trip through the app without opening an MCP request.
+          readinessProbe:
+            httpGet:
+              path: /favicon.ico
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet:
+              path: /favicon.ico
+              port: http
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 3
+          volumeMounts:
+            - name: config
+              mountPath: /etc/snowstorm-mcp
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: config
+          configMap:
+            name: {{ include "snowstorm.mcp.fullname" . }}
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
+      {{- with $m.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $m.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $m.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "snowstorm.mcp.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "snowstorm.labels" $sel | nindent 4 }}
+spec:
+  type: {{ $m.service.type }}
+  selector:
+    {{- include "snowstorm.selectorLabels" $sel | nindent 4 }}
+  ports:
+    - name: http
+      port: {{ $m.service.port }}
+      targetPort: http
+      {{- if and (eq $m.service.type "NodePort") $m.service.nodePort }}
+      nodePort: {{ $m.service.nodePort }}
+      {{- end }}
+{{- end }}

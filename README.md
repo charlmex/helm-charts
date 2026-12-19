@@ -9,7 +9,7 @@ Helm charts for open-source services that don't ship one of their own. Each char
 
 | Chart | Application | Description |
 |---|---|---|
-| [snowstorm](charts/snowstorm) | [Snowstorm](https://github.com/IHTSDO/snowstorm) | SNOMED CT terminology server (REST and FHIR R4) with Elasticsearch and the optional SNOMED CT browser |
+| [snowstorm](charts/snowstorm) | [Snowstorm](https://github.com/IHTSDO/snowstorm) | SNOMED CT terminology server (REST and FHIR R4) with Elasticsearch, the optional SNOMED CT browser and an optional MCP server for LLM clients |
 
 ## Usage
 

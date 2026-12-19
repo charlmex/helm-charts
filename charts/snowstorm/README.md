@@ -1,8 +1,8 @@
 # snowstorm
 
-![Version: 1.0.0](https://img.shields.io/badge/Version-1.0.0-informational?style=flat-square) ![AppVersion: 12.0.1](https://img.shields.io/badge/AppVersion-12.0.1-informational?style=flat-square)
+![Version: 1.1.0](https://img.shields.io/badge/Version-1.1.0-informational?style=flat-square) ![AppVersion: 12.0.1](https://img.shields.io/badge/AppVersion-12.0.1-informational?style=flat-square)
 
-A Helm chart for [Snowstorm](https://github.com/IHTSDO/snowstorm), the open-source SNOMED CT terminology server from SNOMED International, with its Elasticsearch datastore and the optional [SNOMED CT browser](https://github.com/IHTSDO/sct-browser-frontend).
+A Helm chart for [Snowstorm](https://github.com/IHTSDO/snowstorm), the open-source SNOMED CT terminology server from SNOMED International, with its Elasticsearch datastore, the optional [SNOMED CT browser](https://github.com/IHTSDO/sct-browser-frontend) and an optional [MCP server](https://github.com/IHTSDO/snowstorm-mcp-server) for LLM clients.
 
 SNOMED International publishes Docker images for Snowstorm but no Helm chart. This chart is an unofficial, community-maintained one.
 
@@ -16,7 +16,7 @@ helm install snowstorm charlmex/snowstorm -n terminology --create-namespace
 Or straight from the OCI registry:
 
 ```bash
-helm install snowstorm oci://ghcr.io/charlmex/charts/snowstorm --version 1.0.0 -n terminology --create-namespace
+helm install snowstorm oci://ghcr.io/charlmex/charts/snowstorm --version 1.1.0 -n terminology --create-namespace
 ```
 
 ## Introduction
@@ -26,6 +26,7 @@ This chart deploys:
 - **Snowstorm**, serving the SNOMED CT REST API and a FHIR R4 terminology service.
 - **Elasticsearch**, a single node in a StatefulSet with its own PersistentVolumeClaim. You can also point Snowstorm at an Elasticsearch you already run, for example with the ECK operator.
 - **The SNOMED CT browser** (optional), a web UI in front of Snowstorm.
+- **An MCP server** (optional), SNOMED International's [snowstorm-mcp-server](https://github.com/IHTSDO/snowstorm-mcp-server), so LLM clients and agents can look up, search, validate and navigate SNOMED CT through this Snowstorm.
 - NetworkPolicies, an optional Ingress, and a `helm test` hook.
 
 The chart doesn't include SNOMED CT content, which is licensed. A new server is empty until you import an RF2 release. See [Loading SNOMED CT](#loading-snomed-ct).
@@ -131,6 +132,28 @@ kubectl -n terminology delete pvc data-my-snowstorm-es-0
 | `browser.resources` | Resources | `requests: {cpu: 50m, memory: 64Mi}`, `limits: {memory: 256Mi}` |
 | `browser.service.type` / `port` / `nodePort` | Service | `ClusterIP` / `80` / `""` |
 
+### MCP server
+
+| Name | Description | Default |
+|---|---|---|
+| `mcp.enabled` | Deploy the MCP server | `false` |
+| `mcp.image.repository` | Image. A rebuild of the upstream server, see [MCP server for LLMs](#mcp-server-for-llms) | `ghcr.io/charlmex/snowstorm-mcp-server` |
+| `mcp.image.tag` / `digest` | Tag (`<upstream version>-<upstream commit>`) or digest | `1.0.0-494377c` / `""` |
+| `mcp.replicas` | Replicas. The server is stateless; guards apply per replica | `1` |
+| `mcp.snowstormUrl` | Snowstorm base URL. Empty uses this release's API Service and context path | `""` |
+| `mcp.timeoutSeconds` | Timeout for each call to Snowstorm | `20` |
+| `mcp.defaultTerminology` | Code system used when a tool call names none | `snomedct` |
+| `mcp.guards` | Rate limits and result-size guards, in the server's own keys | `{}` (server defaults) |
+| `mcp.responseLimits` | Caps on results per tool call | `{}` (server defaults) |
+| `mcp.corsAllowOrigins` | Browser origins allowed to call `/mcp`. Empty keeps the server's default (claude.ai, claude.com) | `[]` |
+| `mcp.allowedHosts` | Host names to accept; turns on Host-header validation | `[]` |
+| `mcp.logLevel` | `DEBUG`, `INFO`, `WARNING` or `ERROR` | `INFO` |
+| `mcp.extraEnv` | Extra environment variables | `[]` |
+| `mcp.resources` | Resources | `requests: {cpu: 50m, memory: 128Mi}`, `limits: {memory: 512Mi}` |
+| `mcp.service.type` / `port` / `nodePort` | Service | `ClusterIP` / `8000` / `""` |
+| `mcp.ingress.enabled` | Add `mcp.ingress.path` to the chart's Ingress, routed to the MCP server | `false` |
+| `mcp.ingress.path` / `pathType` | Path | `/mcp` / `Prefix` |
+
 ### Network and Ingress
 
 | Name | Description | Default |
@@ -138,6 +161,7 @@ kubectl -n terminology delete pvc data-my-snowstorm-es-0
 | `networkPolicy.enabled` | Create NetworkPolicies | `true` |
 | `networkPolicy.ingressControllerNamespace` | Namespace of your ingress controller, allowed to reach the API and browser | `""` |
 | `networkPolicy.extraApiIngressFrom` | More peers allowed to reach the API | `[]` |
+| `networkPolicy.extraMcpIngressFrom` | More peers allowed to reach the MCP server | `[]` |
 | `ingress.enabled` | Create an Ingress. Routes to the browser when it's enabled, otherwise to the API | `false` |
 | `ingress.className` | IngressClass | `""` |
 | `ingress.annotations` | Annotations | `{}` |
@@ -223,6 +247,26 @@ networkPolicy:
 
 The browser image runs nginx as root on port 80. A namespace with the browser needs at least the `baseline` Pod Security Standard. Snowstorm and Elasticsearch run under `restricted`.
 
+### MCP server for LLMs
+
+`mcp.enabled: true` adds [snowstorm-mcp-server](https://github.com/IHTSDO/snowstorm-mcp-server), SNOMED International's [Model Context Protocol](https://modelcontextprotocol.io) server. It gives an LLM client or agent tools to look up concepts, search, validate codes, test subsumption, walk the hierarchy and expand ECL value sets, all against this release's Snowstorm. It only reads; it can't import or edit content.
+
+```yaml
+mcp:
+  enabled: true
+  guards:
+    rate_limit_calls: 60
+    max_concurrent_requests: 6
+```
+
+It listens on `http://<release>-mcp.<namespace>.svc:8000/mcp` (Streamable HTTP, POST only). An agent in the cluster can use that URL directly; one in another namespace needs `networkPolicy.extraMcpIngressFrom`. From a laptop, port-forward the Service and add `http://localhost:8000/mcp` to your MCP client.
+
+To publish it, turn on the Ingress and `mcp.ingress.enabled`, which routes `/mcp` on `ingress.host` to the server. **The server has no authentication of its own.** Put auth in front of it (an auth proxy, or your ingress controller's auth annotations) before exposing it outside a trusted network, and remember that SNOMED CT content is licensed by country. If you set `mcp.allowedHosts`, list every name clients use, the in-cluster Service name included, or those requests get HTTP 421 (and `helm test` fails).
+
+**Image.** SNOMED International's own image of the server is private, so `ghcr.io/charlmex/snowstorm-mcp-server` is rebuilt, unchanged, from a pinned upstream commit by [Snowstorm-Terminology-Server/mcp](https://github.com/charlmex/Snowstorm-Terminology-Server/tree/main/mcp). Its tag is `<upstream version>-<upstream commit>`. To run your own build, set `mcp.image.repository` and `tag`.
+
+`helm test` checks that the server answers an MCP `tools/list` request. It runs under the `restricted` Pod Security Standard, with a read-only root filesystem.
+
 ### Loading SNOMED CT
 
 Get an RF2 release from [MLDS](https://mlds.ihtsdotools.org/) or your national release centre, then import it through the API. Port-forward the Service and follow [Loading SNOMED CT](https://github.com/IHTSDO/snowstorm/blob/master/docs/loading-snomed.md) in the Snowstorm docs. `snowstorm.readOnly` must be `false` while you import.
@@ -236,5 +280,6 @@ Changes and upgrade notes for each version are in the [CHANGELOG](CHANGELOG.md).
 - Chart source: [charlmex/helm-charts](https://github.com/charlmex/helm-charts/tree/main/charts/snowstorm)
 - Snowstorm: [IHTSDO/snowstorm](https://github.com/IHTSDO/snowstorm)
 - SNOMED CT browser: [IHTSDO/sct-browser-frontend](https://github.com/IHTSDO/sct-browser-frontend)
+- MCP server: [IHTSDO/snowstorm-mcp-server](https://github.com/IHTSDO/snowstorm-mcp-server)
 
 Open chart issues on the chart repository. Open issues about Snowstorm itself upstream.
