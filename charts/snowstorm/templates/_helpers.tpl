@@ -39,6 +39,9 @@ two releases can share a namespace without their Services or PVCs colliding.
 {{- define "snowstorm.browser.fullname" -}}
 {{- printf "%s-browser" (include "snowstorm.fullname" .) | trunc 63 | trimSuffix "-" }}
 {{- end }}
+{{- define "snowstorm.mcp.fullname" -}}
+{{- printf "%s-mcp" (include "snowstorm.fullname" .) | trunc 63 | trimSuffix "-" }}
+{{- end }}
 
 {{/*
 Selector labels for one component. Call with (dict "ctx" $ "component" "api").
@@ -110,4 +113,42 @@ Snowstorm runs under, root included.
 {{- else -}}
 http://{{ include "snowstorm.api.fullname" . }}:{{ .Values.snowstorm.service.port }}{{ include "snowstorm.contextPath" . }}/
 {{- end -}}
+{{- end }}
+
+{{/*
+Snowstorm base URL for the MCP server: mcp.snowstormUrl, or this release's
+in-cluster API Service under its context path. The server appends /fhir for
+FHIR calls and uses the base for Snowstorm's native API.
+*/}}
+{{- define "snowstorm.mcp.snowstormUrl" -}}
+{{- if .Values.mcp.snowstormUrl -}}
+{{ trimSuffix "/" .Values.mcp.snowstormUrl }}
+{{- else -}}
+http://{{ include "snowstorm.api.fullname" . }}:{{ .Values.snowstorm.service.port }}{{ include "snowstorm.contextPath" . }}
+{{- end -}}
+{{- end }}
+
+{{/*
+The MCP server's config file. Keys are the server's own (snake_case).
+*/}}
+{{- define "snowstorm.mcp.config" -}}
+{{- $m := .Values.mcp -}}
+server_mode: snowstorm
+default_terminology: {{ $m.defaultTerminology | quote }}
+{{- with $m.guards }}
+guards:
+  {{- toYaml . | nindent 2 }}
+{{- end }}
+{{- with $m.responseLimits }}
+response_limits:
+  {{- toYaml . | nindent 2 }}
+{{- end }}
+targets:
+  snowstorm:
+    base_url: {{ include "snowstorm.mcp.snowstormUrl" . | quote }}
+    mode: snowstorm
+    fhir_path: /fhir
+    timeout_seconds: {{ $m.timeoutSeconds }}
+    auth:
+      mode: none
 {{- end }}

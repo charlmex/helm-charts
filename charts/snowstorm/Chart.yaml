@@ -2,9 +2,10 @@ apiVersion: v2
 name: snowstorm
 description: >-
   Snowstorm SNOMED CT terminology server (REST and FHIR R4) with its
-  Elasticsearch datastore and the optional SNOMED CT browser.
+  Elasticsearch datastore, the optional SNOMED CT browser and an optional
+  MCP server for LLM clients.
 type: application
-version: 1.0.0
+version: 1.1.0
 appVersion: "12.0.1"
 kubeVersion: ">=1.25.0-0"
 home: https://github.com/charlmex/helm-charts/tree/main/charts/snowstorm
@@ -14,11 +15,14 @@ maintainers:
 sources:
   - https://github.com/IHTSDO/snowstorm
   - https://github.com/IHTSDO/sct-browser-frontend
+  - https://github.com/IHTSDO/snowstorm-mcp-server
 keywords:
   - snomed-ct
   - fhir
   - terminology
   - healthcare
+  - mcp
+  - llm
 annotations:
   artifacthub.io/category: database
   artifacthub.io/links: |
@@ -35,6 +39,8 @@ annotations:
       image: curlimages/curl:8.23.0
     - name: snomedct-browser
       image: snomedinternational/snomedct-browser:latest
+    - name: snowstorm-mcp-server
+      image: ghcr.io/charlmex/snowstorm-mcp-server:1.0.0-494377c
   artifacthub.io/changes: |
     - kind: added
-      description: First release
+      description: Optional MCP server (mcp.enabled) so LLM clients can query SNOMED CT through Snowstorm

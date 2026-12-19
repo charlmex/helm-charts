@@ -23,6 +23,17 @@ spec:
     - host: {{ $i.host | quote }}
       http:
         paths:
+          {{- if and .Values.mcp.enabled .Values.mcp.ingress.enabled }}
+          # Longest match wins, so /mcp reaches the MCP server whatever the
+          # main path below is.
+          - path: {{ .Values.mcp.ingress.path }}
+            pathType: {{ .Values.mcp.ingress.pathType }}
+            backend:
+              service:
+                name: {{ include "snowstorm.mcp.fullname" . }}
+                port:
+                  name: http
+          {{- end }}
           - path: {{ $i.path }}
             pathType: {{ $i.pathType }}
             backend:

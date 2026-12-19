@@ -1,0 +1,57 @@
+{{- if .Values.mcp.enabled }}
+# "helm test <release>": checks the MCP server answers an MCP tools/list
+# request and offers the SNOMED CT tools.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: {{ include "snowstorm.fullname" . }}-test-mcp
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "snowstorm.labels" (dict "ctx" . "component" "test") | nindent 4 }}
+  annotations:
+    helm.sh/hook: test
+    helm.sh/hook-delete-policy: before-hook-creation
+    ignore-check.kube-linter.io/no-liveness-probe: "run-once test pod"
+    ignore-check.kube-linter.io/no-readiness-probe: "run-once test pod"
+    ignore-check.kube-linter.io/non-isolated-pod: "run-once test pod, accepts no traffic"
+spec:
+  restartPolicy: Never
+  automountServiceAccountToken: false
+  securityContext:
+    runAsUser: 10001
+    runAsGroup: 10001
+    runAsNonRoot: true
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+    - name: curl
+      image: {{ include "snowstorm.image" .Values.snowstorm.waitForElasticsearch.image | quote }}
+      command:
+        - sh
+        - -c
+        - |
+          set -e
+          url="http://{{ include "snowstorm.mcp.fullname" . }}:{{ .Values.mcp.service.port }}/mcp"
+          # MCP 2026-07-28: stateless, no initialize handshake; protocol
+          # version and client info travel in each request's _meta.
+          curl -sf -X POST "$url" \
+            -H 'Accept: application/json, text/event-stream' \
+            -H 'Content-Type: application/json' \
+            -H 'MCP-Protocol-Version: 2026-07-28' \
+            -H 'Mcp-Method: tools/list' \
+            -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientInfo":{"name":"helm-test","version":"1"},"io.modelcontextprotocol/clientCapabilities":{}}}}' \
+            | grep -q snomed_lookup
+          echo "MCP server lists the SNOMED CT tools"
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop: ["ALL"]
+      resources:
+        requests:
+          cpu: 10m
+          memory: 32Mi
+        limits:
+          cpu: 100m
+          memory: 64Mi
+{{- end }}
