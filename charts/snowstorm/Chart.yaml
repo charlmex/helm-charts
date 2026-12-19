@@ -46,4 +46,4 @@ annotations:
     - kind: changed
       description: Layered examples keep the MCP server private for an in-cluster Open WebUI; clearer Traefik comments
     - kind: added
-      description: README section on connecting an LLM through Open WebUI
+      description: README sections on connecting Open WebUI in or outside the cluster, and an overlay that publishes /mcp for a VM
