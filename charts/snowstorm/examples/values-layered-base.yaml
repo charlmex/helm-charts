@@ -1,0 +1,36 @@
+# Layered values, part 1 of 2: what every environment shares. Layer one
+# overlay on top, last file wins:
+#
+#   helm install snowstorm charlmex/snowstorm -n terminology --create-namespace \
+#     -f values-layered-base.yaml -f values-layered-traefik.yaml   # or -nginx
+#
+# Deploys Snowstorm, Elasticsearch, the SNOMED CT browser and the MCP server.
+# The browser needs the "baseline" Pod Security Standard on the namespace;
+# everything else runs under "restricted".
+
+snowstorm:
+  readOnly: false            # set true in the overlay once SNOMED CT is loaded
+  resources:
+    requests: {cpu: 500m, memory: 6Gi}
+    limits: {memory: 6Gi}
+
+elasticsearch:
+  heapSize: 2g
+  resources:
+    requests: {cpu: 500m, memory: 4Gi}
+    limits: {memory: 4Gi}
+  persistence:
+    size: 30Gi
+
+browser:
+  enabled: true
+
+mcp:
+  enabled: true
+  defaultTerminology: snomedct
+  guards:
+    rate_limit_calls: 60
+    max_concurrent_requests: 6
+
+networkPolicy:
+  enabled: true
