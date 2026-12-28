@@ -151,15 +151,37 @@ kubectl -n terminology delete pvc data-my-snowstorm-es-0
 | `mcp.extraEnv` | Extra environment variables | `[]` |
 | `mcp.resources` | Resources | `requests: {cpu: 50m, memory: 128Mi}`, `limits: {memory: 512Mi}` |
 | `mcp.service.type` / `port` / `nodePort` | Service | `ClusterIP` / `8000` / `""` |
-| `mcp.ingress.enabled` | Add `mcp.ingress.path` to the chart's Ingress, routed to the MCP server | `false` |
+| `mcp.ingress.enabled` | Publish `mcp.ingress.path` on the public host: a separate Ingress, or a route on the IngressRoute | `false` |
 | `mcp.ingress.path` / `pathType` | Path | `/mcp` / `Prefix` |
+| `mcp.ingress.annotations` | nginx: annotations for the separate `/mcp` Ingress, e.g. an IP allow list. On Traefik use `ingressRoute.mcpMiddlewares` | `{}` |
+
+### Login (Keycloak / OIDC)
+
+| Name | Description | Default |
+|---|---|---|
+| `auth.enabled` | Put a login (oauth2-proxy) in front of the browser, API and FHIR. Never on `/mcp` | `false` |
+| `auth.oidc.provider` | oauth2-proxy provider. `keycloak-oidc` for Keycloak, `oidc` for any other OIDC provider | `keycloak-oidc` |
+| `auth.oidc.issuerURL` | Issuer URL, e.g. `https://keycloak.example.com/realms/<realm>` | `""` (required) |
+| `auth.oidc.clientID` | Client ID | `""` (required) |
+| `auth.oidc.existingSecret` | Name of a Secret you create with the client secret and the cookie secret. The chart never stores them | `""` (required) |
+| `auth.oidc.clientSecretKey` / `cookieSecretKey` | Keys in that Secret | `client-secret` / `cookie-secret` |
+| `auth.oidc.scopes` | Scopes requested | `openid email profile` |
+| `auth.allowedEmailDomains` | Email domains allowed to log in | `["*"]` |
+| `auth.allowedRoles` | Keycloak roles allowed (`<realm role>` or `<client>:<client role>`). Empty allows every user | `[]` |
+| `auth.allowedGroups` | Groups allowed (needs a groups claim) | `[]` |
+| `auth.redirectURL` | Callback URL. Empty uses `https://<host>/oauth2/callback` | `""` |
+| `auth.nginxIngressAnnotations` | Add the ingress-nginx `auth-url` / `auth-signin` annotations to the main Ingress | `true` |
+| `auth.image.repository` / `tag` / `digest` | oauth2-proxy image | `quay.io/oauth2-proxy/oauth2-proxy` / `v7.15.6` / `""` |
+| `auth.replicas` | Replicas | `1` |
+| `auth.extraArgs` / `extraEnv` | More oauth2-proxy flags or environment variables | `[]` |
+| `auth.resources` | Resources | `requests: {cpu: 20m, memory: 32Mi}`, `limits: {memory: 128Mi}` |
 
 ### Network and Ingress
 
 | Name | Description | Default |
 |---|---|---|
 | `networkPolicy.enabled` | Create NetworkPolicies | `true` |
-| `networkPolicy.ingressControllerNamespace` | Namespace of your ingress controller, allowed to reach the API and browser | `""` |
+| `networkPolicy.ingressControllerNamespace` | Namespace YOUR ingress controller runs in (names differ per team; find it with `kubectl get pods -A -l app.kubernetes.io/name=traefik`). Allowed to reach the API, browser, login and published `/mcp` | `""` |
 | `networkPolicy.extraApiIngressFrom` | More peers allowed to reach the API | `[]` |
 | `networkPolicy.extraMcpIngressFrom` | More peers allowed to reach the MCP server | `[]` |
 | `ingress.enabled` | Create an Ingress. Routes to the browser when it's enabled, otherwise to the API | `false` |
@@ -317,16 +339,16 @@ Many teams run Open WebUI, and often their other MCP servers too, in Docker on a
 | Upgrades | With the chart | You update the container |
 | Suits | Teams that want one chart to own everything | Teams that manage all MCPs in one place |
 
-**A. Publish `/mcp` through the chart.** There's no separate host name: the MCP server shares Snowstorm's host under `/mcp`. With `ingressRoute.host: snowstorm.example.com` (or `ingress.host` on nginx) the URL is `https://snowstorm.example.com/mcp`. Layer [`values-layered-mcp-public.yaml`](examples/values-layered-mcp-public.yaml) on top of the Traefik overlay. It turns on `mcp.ingress.enabled` and puts two Middlewares on `/mcp` only: an IP allow list for the VM and a rate limit. People still get the Keycloak login on everything else.
+**A. Publish `/mcp` through the chart.** There's no separate host name: the MCP server shares Snowstorm's host under `/mcp`. With `ingressRoute.host: snowstorm.example.com` (or `ingress.host` on nginx) the URL is `https://snowstorm.example.com/mcp`. Start from [`values-traefik-openwebui-vm.yaml`](examples/values-traefik-openwebui-vm.yaml) or [`values-nginx-openwebui-vm.yaml`](examples/values-nginx-openwebui-vm.yaml). They turn on `mcp.ingress.enabled` and put an IP allow list for the VM and a rate limit on `/mcp` only. People still get the Keycloak login on everything else.
 
 ```bash
 helm upgrade --install snowstorm charlmex/snowstorm -n terminology \
-  -f values-layered-base.yaml -f values-layered-traefik.yaml -f values-layered-mcp-public.yaml
+  -f values-traefik-openwebui-vm.yaml
 ```
 
 In Open WebUI: **Admin Settings → Integrations → Add**, Type **MCP (Streamable HTTP)**, URL `https://snowstorm.example.com/mcp`, Auth **None** (the allow list is the check).
 
-Why an IP allow list and not a Keycloak token? Open WebUI's **Bearer** auth sends one fixed key, while Keycloak access tokens expire within minutes. A bearer check (see [Traefik IngressRoute](#traefik-ingressroute)) fits clients that fetch fresh tokens themselves, such as your own agents. For a fixed VM, allowing its address is simpler and doesn't expire. Traefik has to see the VM's real address: behind a cloud load balancer, set `externalTrafficPolicy: Local` on Traefik's Service or use the PROXY protocol. On nginx, the equivalent is the `nginx.ingress.kubernetes.io/whitelist-source-range` annotation, but it applies to the whole Ingress, so Traefik's per-route Middlewares are the cleaner fit here.
+Why an IP allow list and not a Keycloak token? Open WebUI's **Bearer** auth sends one fixed key, while Keycloak access tokens expire within minutes. A bearer check (see [Traefik IngressRoute](#traefik-ingressroute)) fits clients that fetch fresh tokens themselves, such as your own agents. For a fixed VM, allowing its address is simpler and doesn't expire. Traefik has to see the VM's real address: behind a cloud load balancer, set `externalTrafficPolicy: Local` on Traefik's Service or use the PROXY protocol. On nginx, the chart puts `/mcp` in its own Ingress, so `mcp.ingress.annotations` (for example `nginx.ingress.kubernetes.io/whitelist-source-range`) apply to `/mcp` only and the login stays on everything else.
 
 **B. Run the MCP server on the VM.** Leave `mcp.enabled: false` and run the same image next to Open WebUI, pointed at Snowstorm's API:
 
@@ -358,17 +380,15 @@ The catch is `base_url`. The MCP server calls Snowstorm's REST and FHIR API with
 
 ### Traefik IngressRoute
 
-On Traefik (the default on k3s), `ingressRoute.enabled: true` creates a Traefik IngressRoute instead of a Kubernetes Ingress. Three parts work together:
+On Traefik, `ingressRoute.enabled: true` creates a Traefik IngressRoute instead of a Kubernetes Ingress. Three parts work together:
 
 - **IngressRoute**: matches requests for `ingressRoute.host` and sends them to a Service. The host is the only place a host name is set: the chart turns it into the rule ``Host(`snowstorm.example.com`)``.
 - **Middleware**: a step Traefik runs before passing a request on, such as an auth check or a rate limit. A Middleware has no host of its own. It applies to whichever route lists it: `ingressRoute.middlewares` for the main route, `ingressRoute.mcpMiddlewares` for `/mcp`.
-- **The auth proxy** a ForwardAuth Middleware calls. Traefik sends it each request's headers. A 2xx lets the request through; anything else is returned to the caller.
+- **The auth proxy** a ForwardAuth Middleware calls. Traefik sends it each request's headers. A 2xx lets the request through; anything else is returned to the caller. With `auth.enabled` the chart runs this proxy and creates its Middleware for you (see [Login with Keycloak](#login-with-keycloak)).
 
 The chart creates the Middlewares listed in `ingressRoute.middlewareDefinitions`, in the release's namespace, or you can reference ones you already run. Traefik ignores Middlewares from other namespaces unless it runs with `allowCrossNamespace=true`.
 
-**What runs where.** A ForwardAuth address is a URL Traefik calls for every request, so the examples point at an auth proxy's Service in the same cluster (`traefik-forward-auth` in the `auth` namespace). Keycloak itself doesn't need to be in the cluster: the proxy only needs to reach its issuer URL, for example `https://keycloak.example.com/realms/<realm>`.
-
-**People.** [`values-layered-traefik.yaml`](examples/values-layered-traefik.yaml) protects the browser, API and FHIR with a Keycloak login through traefik-forward-auth.
+**People.** Set `auth.enabled` and the chart adds the Keycloak login to the main route. To use an auth proxy you already run instead, leave `auth` off and list its ForwardAuth Middleware in `ingressRoute.middlewares`.
 
 **`/mcp` is private by default.** An LLM front end in the cluster, such as Open WebUI, calls the MCP server's Service directly, so `mcp.ingress.enabled` stays `false` and `networkPolicy.extraMcpIngressFrom` lets only that front end's namespace in. Publish `/mcp` only when a client outside the cluster needs it. That client is a program and can't follow a login redirect, so `/mcp` gets its own Middlewares, checking a bearer token instead:
 
@@ -393,23 +413,52 @@ mcp:
 
 Clients then get a token from Keycloak with the client-credentials grant and refresh it before it expires. For a client with a fixed key, such as Open WebUI, see [Open WebUI outside the cluster](#open-webui-outside-the-cluster). The `/mcp` rule is longer than the host-only rule, so Traefik matches it first. The chart needs Traefik's CRDs (`traefik.io/v1alpha1`) installed.
 
-### Layered values and Argo CD
+### Login with Keycloak
 
-The examples include a layered setup that deploys everything (Snowstorm, Elasticsearch, the browser and the MCP server): one shared base and one overlay per environment that holds only what differs. Pass the base first, since the last file wins.
+Snowstorm has no login of its own. With `auth.enabled: true` the chart runs [oauth2-proxy](https://oauth2-proxy.github.io/oauth2-proxy/) next to it and wires it into Traefik (a ForwardAuth Middleware on the main route) or ingress-nginx (`auth-url` / `auth-signin` annotations). People opening the browser, API or FHIR are sent to Keycloak's login page and back to `https://<host>/oauth2/callback`. `/mcp` never gets the login, because MCP clients are programs and can't follow a redirect: keep it private, or protect it by IP or bearer token as shown above.
 
-| File | Holds |
-|---|---|
-| [`values-layered-base.yaml`](examples/values-layered-base.yaml) | Shared by every environment: sizing, the browser, the MCP server and its guards |
-| [`values-layered-nginx.yaml`](examples/values-layered-nginx.yaml) | Production behind ingress-nginx: cert-manager TLS and an oauth2-proxy login. MCP stays private for Open WebUI |
-| [`values-layered-traefik.yaml`](examples/values-layered-traefik.yaml) | Production behind Traefik: IngressRoute and a Keycloak login Middleware. MCP stays private for Open WebUI |
-| [`values-layered-mcp-public.yaml`](examples/values-layered-mcp-public.yaml) | Optional third layer on the Traefik overlay: publishes `/mcp` for an Open WebUI outside the cluster, allow-listed and rate limited |
+Keycloak can run anywhere, for example on its own VM, as long as browsers and the cluster can reach its issuer URL. Only oauth2-proxy runs in the cluster.
+
+1. In Keycloak, in your realm, create a client: OpenID Connect, Client ID `snowstorm`, Client authentication **On**, Standard flow only. Set the valid redirect URI to `https://snowstorm.example.com/oauth2/callback`.
+2. Under **Client scopes → snowstorm-dedicated → Add mapper → Audience**, set Included Client Audience to `snowstorm` and add it to the ID and access token.
+3. Create the Secret with the client secret (Credentials tab) and a random cookie secret:
+   ```bash
+   kubectl -n terminology create secret generic snowstorm-oidc \
+     --from-literal=client-secret=<from Keycloak> \
+     --from-literal=cookie-secret=$(openssl rand -base64 32 | tr -- '+/' '-_')
+   ```
+4. Set the values:
+   ```yaml
+   auth:
+     enabled: true
+     oidc:
+       issuerURL: https://keycloak.example.com/realms/<your-realm>
+       clientID: snowstorm
+       existingSecret: snowstorm-oidc
+     allowedRoles: []    # e.g. [snowstorm-users]; empty = every user of the realm
+   ```
+
+The chart reads the Secret by name and never stores it, which keeps the client secret out of values files and Git. The login needs `ingressRoute.enabled` or `ingress.enabled`.
+
+### Production examples and Argo CD
+
+Four complete values files, each usable on its own, deploy everything: Snowstorm, Elasticsearch, the browser, the MCP server and the Keycloak login. Pick the one for your ingress controller and for where Open WebUI runs.
+
+| | Open WebUI in the same cluster | Open WebUI outside (Docker on a VM) |
+|---|---|---|
+| **Traefik** | [`values-traefik-openwebui-in-cluster.yaml`](examples/values-traefik-openwebui-in-cluster.yaml) | [`values-traefik-openwebui-vm.yaml`](examples/values-traefik-openwebui-vm.yaml) |
+| **ingress-nginx** | [`values-nginx-openwebui-in-cluster.yaml`](examples/values-nginx-openwebui-in-cluster.yaml) | [`values-nginx-openwebui-vm.yaml`](examples/values-nginx-openwebui-vm.yaml) |
+
+In the same cluster, `/mcp` is never published: Open WebUI calls `http://snowstorm-mcp.<namespace>.svc.cluster.local:8000/mcp` and only its namespace is let in. Outside, `/mcp` is published on the same host, allowed only from the VM's IP and rate limited.
+
+Two more files cover other setups: [`values-eck.yaml`](examples/values-eck.yaml) uses an Elasticsearch you already run (ECK), and [`values-elasticsearch-8.yaml`](examples/values-elasticsearch-8.yaml) runs the older Snowstorm 10.4 / Elasticsearch 8.19 pair for clusters that aren't ready for Elasticsearch 9.
 
 ```bash
 helm install snowstorm charlmex/snowstorm -n terminology --create-namespace \
-  -f values-layered-base.yaml -f values-layered-traefik.yaml
+  -f values-traefik-openwebui-in-cluster.yaml
 ```
 
-With Argo CD, keep the values files in git and let one Application combine them with the chart (multiple sources):
+With Argo CD, keep your copy of the values file in git and let one Application combine it with the chart (multiple sources):
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -425,20 +474,22 @@ spec:
   sources:
     - repoURL: https://charlmex.github.io/helm-charts
       chart: snowstorm
-      targetRevision: 1.2.1
+      targetRevision: 1.3.0
       helm:
         valueFiles:
-          - $values/deploy/snowstorm/values-layered-base.yaml
-          - $values/deploy/snowstorm/values-layered-traefik.yaml   # last file wins
+          - $values/deploy/snowstorm/values.yaml
     - repoURL: https://github.com/<you>/<your-config-repo>
       targetRevision: main
       ref: values
   syncPolicy:
-    automated: {prune: true, selfHeal: true}
-    syncOptions: [CreateNamespace=true]
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
 ```
 
-A staging environment is one more small overlay and a second Application. Load SNOMED CT before an overlay sets `snowstorm.readOnly: true`, because read-only mode blocks imports.
+Load SNOMED CT before you set `snowstorm.readOnly: true`, because read-only mode blocks imports.
 
 ### Loading SNOMED CT
 

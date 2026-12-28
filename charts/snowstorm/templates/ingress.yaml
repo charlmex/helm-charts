@@ -1,5 +1,8 @@
 {{- if .Values.ingress.enabled }}
 {{- $i := .Values.ingress }}
+{{- $auth := .Values.auth.enabled }}
+{{- $mcp := and .Values.mcp.enabled .Values.mcp.ingress.enabled }}
+{{- $nginxAuth := and $auth .Values.auth.nginxIngressAnnotations }}
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
@@ -7,7 +10,89 @@ metadata:
   namespace: {{ .Release.Namespace }}
   labels:
     {{- include "snowstorm.labels" (dict "ctx" . "component" "ingress") | nindent 4 }}
-  {{- with $i.annotations }}
+  {{- if or $i.annotations $nginxAuth }}
+  annotations:
+    {{- with $i.annotations }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+    {{- if $nginxAuth }}
+    # Login for people: ingress-nginx asks oauth2-proxy (in-cluster address)
+    # about every request and sends unauthenticated browsers to sign in.
+    nginx.ingress.kubernetes.io/auth-url: {{ include "snowstorm.auth.internalURL" . }}/oauth2/auth
+    nginx.ingress.kubernetes.io/auth-signin: {{ include "snowstorm.publicScheme" . }}://$host/oauth2/start?rd=$escaped_request_uri
+    nginx.ingress.kubernetes.io/auth-response-headers: X-Auth-Request-User,X-Auth-Request-Email,X-Auth-Request-Preferred-Username
+    {{- end }}
+  {{- end }}
+spec:
+  {{- with $i.className }}
+  ingressClassName: {{ . }}
+  {{- end }}
+  {{- with $i.tls }}
+  tls:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  rules:
+    - host: {{ $i.host | quote }}
+      http:
+        paths:
+          - path: {{ $i.path }}
+            pathType: {{ $i.pathType }}
+            backend:
+              service:
+                # The browser's nginx proxies /snowstorm/snomed-ct/ and /fhir
+                # on to Snowstorm, so with the browser on it takes all traffic.
+                {{- if .Values.browser.enabled }}
+                name: {{ include "snowstorm.browser.fullname" . }}
+                {{- else }}
+                name: {{ include "snowstorm.api.fullname" . }}
+                {{- end }}
+                port:
+                  name: http
+{{- if $auth }}
+---
+# The login's own endpoints (sign-in, callback). They must not carry the
+# login annotations above, or nobody could log in; annotations on an Ingress
+# apply to all its paths, hence a separate Ingress on the same host.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ include "snowstorm.auth.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "snowstorm.labels" (dict "ctx" . "component" "auth") | nindent 4 }}
+spec:
+  {{- with $i.className }}
+  ingressClassName: {{ . }}
+  {{- end }}
+  {{- with $i.tls }}
+  tls:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  rules:
+    - host: {{ $i.host | quote }}
+      http:
+        paths:
+          - path: /oauth2
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "snowstorm.auth.fullname" . }}
+                port:
+                  name: http
+{{- end }}
+{{- if $mcp }}
+---
+# /mcp on the same host, in its own Ingress so it gets its own annotations
+# (mcp.ingress.annotations, e.g. an IP allow list) and never the login: MCP
+# clients are programs and can't follow a login redirect.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ include "snowstorm.mcp.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "snowstorm.labels" (dict "ctx" . "component" "mcp") | nindent 4 }}
+  {{- with .Values.mcp.ingress.annotations }}
   annotations:
     {{- toYaml . | nindent 4 }}
   {{- end }}
@@ -23,9 +108,6 @@ spec:
     - host: {{ $i.host | quote }}
       http:
         paths:
-          {{- if and .Values.mcp.enabled .Values.mcp.ingress.enabled }}
-          # Longest match wins, so /mcp reaches the MCP server whatever the
-          # main path below is.
           - path: {{ .Values.mcp.ingress.path }}
             pathType: {{ .Values.mcp.ingress.pathType }}
             backend:
@@ -33,18 +115,5 @@ spec:
                 name: {{ include "snowstorm.mcp.fullname" . }}
                 port:
                   name: http
-          {{- end }}
-          - path: {{ $i.path }}
-            pathType: {{ $i.pathType }}
-            backend:
-              service:
-                # The browser's nginx proxies /snowstorm/snomed-ct/ and /fhir
-                # on to Snowstorm, so with the browser on it takes all traffic.
-                {{- if .Values.browser.enabled }}
-                name: {{ include "snowstorm.browser.fullname" . }}
-                {{- else }}
-                name: {{ include "snowstorm.api.fullname" . }}
-                {{- end }}
-                port:
-                  name: http
+{{- end }}
 {{- end }}

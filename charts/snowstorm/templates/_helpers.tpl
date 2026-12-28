@@ -39,6 +39,9 @@ two releases can share a namespace without their Services or PVCs colliding.
 {{- define "snowstorm.browser.fullname" -}}
 {{- printf "%s-browser" (include "snowstorm.fullname" .) | trunc 63 | trimSuffix "-" }}
 {{- end }}
+{{- define "snowstorm.auth.fullname" -}}
+{{- printf "%s-auth" (include "snowstorm.fullname" .) | trunc 63 | trimSuffix "-" }}
+{{- end }}
 {{- define "snowstorm.mcp.fullname" -}}
 {{- printf "%s-mcp" (include "snowstorm.fullname" .) | trunc 63 | trimSuffix "-" }}
 {{- end }}
@@ -151,4 +154,25 @@ targets:
     timeout_seconds: {{ $m.timeoutSeconds }}
     auth:
       mode: none
+{{- end }}
+
+{{/*
+Public host and scheme for the login redirect, from the IngressRoute or the
+Ingress, whichever is on.
+*/}}
+{{- define "snowstorm.publicHost" -}}
+{{- if .Values.ingressRoute.enabled -}}{{ .Values.ingressRoute.host }}{{- else -}}{{ .Values.ingress.host }}{{- end -}}
+{{- end }}
+{{- define "snowstorm.publicScheme" -}}
+{{- if or (and .Values.ingressRoute.enabled .Values.ingressRoute.tls) (and (not .Values.ingressRoute.enabled) .Values.ingress.tls) -}}https{{- else -}}http{{- end -}}
+{{- end }}
+{{- define "snowstorm.auth.redirectURL" -}}
+{{- default (printf "%s://%s/oauth2/callback" (include "snowstorm.publicScheme" .) (include "snowstorm.publicHost" .)) .Values.auth.redirectURL -}}
+{{- end }}
+{{/*
+In-cluster address of oauth2-proxy, used by the IngressRoute's ForwardAuth
+and by ingress-nginx's auth-url.
+*/}}
+{{- define "snowstorm.auth.internalURL" -}}
+http://{{ include "snowstorm.auth.fullname" . }}.{{ .Release.Namespace }}.svc.cluster.local:{{ .Values.auth.service.port }}
 {{- end }}

@@ -1,0 +1,136 @@
+{{- if .Values.auth.enabled }}
+{{- $a := .Values.auth }}
+{{- $o := $a.oidc }}
+{{- if not (or .Values.ingressRoute.enabled .Values.ingress.enabled) }}
+{{- fail "auth.enabled needs ingressRoute.enabled or ingress.enabled: the login runs at the edge" }}
+{{- end }}
+{{- $sel := dict "ctx" . "component" "auth" }}
+# oauth2-proxy: the login in front of the browser, API and FHIR. Traefik (or
+# ingress-nginx) asks it about every request; it answers 202 for a valid
+# session and otherwise sends the browser to the identity provider.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "snowstorm.auth.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "snowstorm.labels" $sel | nindent 4 }}
+spec:
+  replicas: {{ $a.replicas }}
+  selector:
+    matchLabels:
+      {{- include "snowstorm.selectorLabels" $sel | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "snowstorm.labels" $sel | nindent 8 }}
+      {{- with $a.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      automountServiceAccountToken: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- toYaml $a.podSecurityContext | nindent 8 }}
+      containers:
+        - name: oauth2-proxy
+          image: {{ include "snowstorm.image" $a.image | quote }}
+          imagePullPolicy: {{ $a.image.pullPolicy }}
+          args:
+            - --provider={{ $o.provider }}
+            - --oidc-issuer-url={{ required "auth.oidc.issuerURL is required when auth.enabled is true" $o.issuerURL }}
+            - --client-id={{ required "auth.oidc.clientID is required when auth.enabled is true" $o.clientID }}
+            - --scope={{ $o.scopes }}
+            - --redirect-url={{ include "snowstorm.auth.redirectURL" . }}
+            - --code-challenge-method=S256
+            - --http-address=0.0.0.0:4180
+            # Secrets are read from the mounted Secret, not environment
+            # variables.
+            - --client-secret-file=/etc/oauth2-proxy/{{ $o.clientSecretKey }}
+            - --cookie-secret-file=/etc/oauth2-proxy/{{ $o.cookieSecretKey }}
+            # "Static upstream" mode for ForwardAuth: answer 202 for a valid
+            # session instead of proxying the request anywhere.
+            - --upstream=static://202
+            - --reverse-proxy=true
+            - --set-xauthrequest=true
+            - --skip-provider-button=true
+            - --cookie-secure={{ eq (include "snowstorm.publicScheme" .) "https" }}
+            {{- range $a.allowedEmailDomains }}
+            - --email-domain={{ . }}
+            {{- end }}
+            {{- range $a.allowedRoles }}
+            - --allowed-role={{ . }}
+            {{- end }}
+            {{- range $a.allowedGroups }}
+            - --allowed-group={{ . }}
+            {{- end }}
+            {{- with $a.extraArgs }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          {{- with $a.extraEnv }}
+          env:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          ports:
+            - name: http
+              containerPort: 4180
+          securityContext:
+            {{- toYaml $a.securityContext | nindent 12 }}
+          resources:
+            {{- toYaml $a.resources | nindent 12 }}
+          volumeMounts:
+            - name: oidc
+              mountPath: /etc/oauth2-proxy
+              readOnly: true
+          readinessProbe:
+            httpGet:
+              path: /ready
+              port: http
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /ping
+              port: http
+            periodSeconds: 20
+      volumes:
+        - name: oidc
+          secret:
+            secretName: {{ required "auth.oidc.existingSecret is required when auth.enabled is true" $o.existingSecret }}
+            items:
+              - key: {{ $o.clientSecretKey }}
+                path: {{ $o.clientSecretKey }}
+              - key: {{ $o.cookieSecretKey }}
+                path: {{ $o.cookieSecretKey }}
+      {{- with $a.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $a.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $a.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "snowstorm.auth.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "snowstorm.labels" $sel | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "snowstorm.selectorLabels" $sel | nindent 4 }}
+  ports:
+    - name: http
+      port: {{ $a.service.port }}
+      targetPort: http
+{{- end }}
