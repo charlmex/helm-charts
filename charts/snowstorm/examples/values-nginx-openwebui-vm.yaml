@@ -1,0 +1,179 @@
+# Production values: Snowstorm, Elasticsearch, the SNOMED CT browser, the MCP
+# server and a Keycloak login behind ingress-nginx,
+# for an Open WebUI that runs OUTSIDE THE CLUSTER (Docker on a VM).
+# Complete on its own: no other values file needed.
+#
+#   helm upgrade --install snowstorm charlmex/snowstorm -n terminology \
+#     --create-namespace -f values-nginx-openwebui-vm.yaml
+#
+# What is reachable from where:
+#
+#   https://snowstorm.example.com/      people: browser, API, FHIR, behind
+#                                       the Keycloak login
+#   https://snowstorm.example.com/mcp   the Open WebUI VM only (IP allow
+#                                       list), rate limited, no login: Open
+#                                       WebUI can't follow a login redirect
+#
+# In Open WebUI: Admin Settings > Integrations > + > MCP (Streamable HTTP),
+# URL https://snowstorm.example.com/mcp, Auth: None.
+#
+# Before installing: create the Keycloak client and the snowstorm-oidc
+# Secret (see "Login for people" below), and check the StorageClass.
+# Change the host, the TLS Secret,
+# the Keycloak URL, your ingress controller's namespace and the VM's IP.
+#
+# ingress-nginx must see the VM's real IP: behind a cloud load balancer, set
+# externalTrafficPolicy: Local on its Service (or use the PROXY protocol),
+# or the allow list blocks the VM too.
+
+# ---------------------------------------------------------------------------
+# Snowstorm API
+# ---------------------------------------------------------------------------
+snowstorm:
+  image:
+    repository: snomedinternational/snowstorm
+    tag: "12.0.1"
+  replicas: 1
+  # true once SNOMED CT is loaded: read-only mode blocks imports.
+  readOnly: false
+  resources:
+    requests:
+      cpu: 500m
+      memory: 6Gi
+    limits:
+      memory: 6Gi
+  service:
+    type: ClusterIP
+    port: 8080
+
+# ---------------------------------------------------------------------------
+# Elasticsearch (bundled, one node)
+# ---------------------------------------------------------------------------
+elasticsearch:
+  enabled: true
+  image:
+    repository: docker.elastic.co/elasticsearch/elasticsearch
+    tag: "9.5.5"
+  heapSize: 2g
+  resources:
+    requests:
+      cpu: 500m
+      memory: 4Gi
+    limits:
+      memory: 4Gi
+  persistence:
+    size: 50Gi
+    # "" = the cluster's default StorageClass. Check you have one:
+    #   kubectl get storageclass   (look for "(default)")
+    # RKE2 ships none (k3s and kind do), so on RKE2 name yours here, e.g.
+    # longhorn, or mark one as default first. Otherwise the PVC stays Pending.
+    storageClassName: ""
+
+# ---------------------------------------------------------------------------
+# SNOMED CT browser (web UI). Needs the "baseline" Pod Security Standard on
+# the namespace; everything else runs under "restricted".
+# ---------------------------------------------------------------------------
+browser:
+  enabled: true
+  replicas: 1
+  service:
+    type: ClusterIP
+    port: 80
+
+# ---------------------------------------------------------------------------
+# MCP server: lets LLMs query SNOMED CT through Snowstorm
+# ---------------------------------------------------------------------------
+mcp:
+  enabled: true
+  defaultTerminology: snomedct
+  guards:
+    rate_limit_calls: 60
+    max_concurrent_requests: 6
+  service:
+    type: ClusterIP
+    port: 8000
+  ingress:
+    enabled: true             # creates a separate /mcp Ingress on the host
+    path: /mcp
+    pathType: Prefix
+    # Checks on /mcp only. The login and the main Ingress's annotations never
+    # apply here.
+    annotations:
+      # Addresses allowed to call /mcp; everyone else gets 403.
+      # /32 = exactly one address. Replace with your VM's public IP.
+      nginx.ingress.kubernetes.io/whitelist-source-range: 203.0.113.10/32
+      # Per client IP. All Open WebUI users share the VM's IP, so they share
+      # this limit.
+      nginx.ingress.kubernetes.io/limit-rpm: "30"
+
+# ---------------------------------------------------------------------------
+# Login for people (browser, API, FHIR) with Keycloak
+#
+# Snowstorm has no login of its own, so the chart runs oauth2-proxy next to
+# it and connects it to ingress-nginx. Not logged in? The browser goes to
+# Keycloak's login page and comes back to https://<host>/oauth2/callback.
+# Keycloak can run anywhere (a separate VM is fine) as long as browsers and
+# this cluster can reach issuerURL.
+#
+# In Keycloak, realm <your-realm>:
+#   1. Clients > Create client: OpenID Connect, Client ID "snowstorm",
+#      Client authentication On, Standard flow only.
+#   2. Valid redirect URIs: https://snowstorm.example.com/oauth2/callback
+#   3. Client scopes > snowstorm-dedicated > Add mapper > Audience,
+#      Included Client Audience "snowstorm", add to ID and access token.
+#   4. Copy the client secret from the Credentials tab.
+# Then, in the cluster (the chart reads this Secret, it never stores it):
+#   kubectl -n terminology create secret generic snowstorm-oidc \
+#     --from-literal=client-secret=<from step 4> \
+#     --from-literal=cookie-secret=$(openssl rand -base64 32 | tr -- '+/' '-_')
+# ---------------------------------------------------------------------------
+auth:
+  enabled: true
+  oidc:
+    provider: keycloak-oidc
+    issuerURL: https://keycloak.example.com/realms/<your-realm>
+    clientID: snowstorm
+    existingSecret: snowstorm-oidc   # keys: client-secret, cookie-secret
+  # Who may log in. Empty lists = every user of the realm. Roles are
+  # "<realm role>" or "snowstorm:<client role>".
+  allowedRoles: []
+  allowedGroups: []
+
+# ---------------------------------------------------------------------------
+# Who may connect to what inside the cluster
+# ---------------------------------------------------------------------------
+networkPolicy:
+  enabled: true
+  # ingress-nginx may reach the browser, API, login and MCP server.
+  # The namespace YOUR ingress-nginx runs in. It differs per cluster, so check:
+  #   kubectl get pods -A -l app.kubernetes.io/name=ingress-nginx
+  # and use the NAMESPACE column, e.g. ingress-nginx. Bundled controllers on
+  # RKE2 run in kube-system. A wrong value blocks ingress-nginx and you get 504s.
+  ingressControllerNamespace: ingress-nginx
+  # The VM's calls arrive through the ingress controller, so nothing extra.
+  extraMcpIngressFrom: []
+
+# ---------------------------------------------------------------------------
+# Public routing (ingress-nginx). One host:
+#   /mcp            -> MCP server, its own Ingress (mcp.ingress.annotations)
+#   /oauth2         -> the login's sign-in and callback (added by auth)
+#   everything else -> browser (proxies API and FHIR), behind the login
+# ---------------------------------------------------------------------------
+ingress:
+  enabled: true
+  className: nginx
+  host: snowstorm.example.com
+  path: /
+  pathType: Prefix
+  # Annotations for the main Ingress. The login annotations are added by
+  # auth. With cert-manager, add e.g.
+  #   cert-manager.io/cluster-issuer: letsencrypt
+  # and the Secret below is created for you.
+  annotations: {}
+  tls:
+    - secretName: snowstorm-tls
+      hosts:
+        - snowstorm.example.com
+
+ingressRoute:
+  enabled: false              # Traefik only

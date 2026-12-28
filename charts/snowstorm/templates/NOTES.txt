@@ -30,6 +30,12 @@ Through the Ingress: http{{ if .Values.ingress.tls }}s{{ end }}://{{ .Values.ing
 It has no authentication of its own; put auth in front of it before exposing it widely.
 {{- end }}
 {{- end }}
+{{- if .Values.auth.enabled }}
+
+Login: people are sent to {{ .Values.auth.oidc.issuerURL }} and back to
+  {{ include "snowstorm.auth.redirectURL" . }}
+Register that exact URL as a valid redirect URI on the "{{ .Values.auth.oidc.clientID }}" client.
+{{- end }}
 {{- if .Values.ingress.enabled }}
 
 Public URL: http{{ if .Values.ingress.tls }}s{{ end }}://{{ .Values.ingress.host }}

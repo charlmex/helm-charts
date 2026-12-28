@@ -143,8 +143,9 @@ elasticsearch:
     # once indexed, and every release you import adds to it. 30Gi leaves room
     # for a few releases; most CSI drivers can expand a PVC later.
     size: 30Gi
-    # "" uses the cluster's default StorageClass (local-path on k3s/RKE2,
-    # gp3/gp2 on EKS, standard on GKE and kind). "-" sets storageClassName: ""
+    # "" uses the cluster's default StorageClass (check with
+    # `kubectl get storageclass`). k3s and kind ship one; RKE2 ships none, so
+    # name yours there (e.g. longhorn). EKS: gp3/gp2, GKE: standard. "-" sets storageClassName: ""
     # to bind a pre-created PersistentVolume with no provisioner.
     storageClassName: ""
     accessModes: ["ReadWriteOnce"]
@@ -301,10 +302,104 @@ mcp:
   # enabled) to this server. It has no authentication of
   # its own: put auth in front of it (ingress annotations, an auth proxy)
   # before exposing it beyond a trusted network.
+  # Publish /mcp on the public host (Ingress or IngressRoute). Leave off when
+  # every MCP client runs in the cluster and uses the Service directly.
   ingress:
     enabled: false
     path: /mcp
     pathType: Prefix
+    # nginx only: annotations for the separate /mcp Ingress, e.g.
+    #   nginx.ingress.kubernetes.io/whitelist-source-range: 203.0.113.10/32
+    #   nginx.ingress.kubernetes.io/limit-rpm: "30"
+    # The main Ingress's annotations (and the login) never apply to /mcp.
+    # On Traefik use ingressRoute.mcpMiddlewares instead.
+    annotations: {}
+
+  podSecurityContext:
+    runAsUser: 10001
+    runAsGroup: 10001
+    runAsNonRoot: true
+    seccompProfile:
+      type: RuntimeDefault
+  securityContext:
+    allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
+    capabilities:
+      drop: ["ALL"]
+
+  podAnnotations: {}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+auth:
+  # Login for people (browser, API, FHIR) through your identity provider,
+  # e.g. a Keycloak realm. Snowstorm has no login of its own, so the chart
+  # runs oauth2-proxy (https://oauth2-proxy.github.io/oauth2-proxy/) and
+  # wires it into the Traefik IngressRoute or the Ingress: unauthenticated
+  # browsers are sent to the IdP's login page and come back to
+  # https://<host>/oauth2/callback. /mcp is not covered: it keeps
+  # mcpMiddlewares (Traefik) or its own protection.
+  #
+  # In Keycloak: create a confidential OpenID Connect client (Client
+  # authentication on, Standard flow) with redirect URI
+  # https://<host>/oauth2/callback and an Audience mapper for the client
+  # ID. Then create the Secret below.
+  enabled: false
+
+  oidc:
+    # keycloak-oidc adds role checks (allowedRoles); "oidc" works with any
+    # OpenID Connect provider.
+    provider: keycloak-oidc
+    # e.g. https://keycloak.example.com/realms/<realm>
+    issuerURL: ""
+    clientID: ""
+    # Secret holding the client secret and a cookie-signing secret:
+    #   kubectl -n <ns> create secret generic snowstorm-oidc \
+    #     --from-literal=client-secret=<from Keycloak> \
+    #     --from-literal=cookie-secret=$(openssl rand -base64 32 | tr -- '+/' '-_')
+    existingSecret: ""
+    clientSecretKey: client-secret
+    cookieSecretKey: cookie-secret
+    scopes: "openid email profile"
+
+  # Who may log in once authenticated. Defaults let in every user of the
+  # realm. Roles are "<realm role>" or "<client id>:<client role>"
+  # (keycloak-oidc only). Groups need a "groups" claim (Group Membership
+  # mapper in Keycloak).
+  allowedEmailDomains: ["*"]
+  allowedRoles: []
+  allowedGroups: []
+
+  # Where the IdP sends people back. Empty derives
+  # http(s)://<ingressRoute.host or ingress.host>/oauth2/callback.
+  redirectURL: ""
+
+  # Plain Ingress only: add ingress-nginx's auth-url and auth-signin
+  # annotations to the Ingress. Turn off for other controllers and set
+  # their auth annotations in ingress.annotations yourself.
+  nginxIngressAnnotations: true
+
+  image:
+    repository: quay.io/oauth2-proxy/oauth2-proxy
+    tag: "v7.15.6"
+    digest: ""
+    pullPolicy: IfNotPresent
+
+  replicas: 1
+  # Extra oauth2-proxy flags, e.g. ["--cookie-expire=8h"].
+  extraArgs: []
+  extraEnv: []
+
+  resources:
+    requests:
+      cpu: 20m
+      memory: 32Mi
+    limits:
+      memory: 128Mi
+
+  service:
+    port: 4180
 
   podSecurityContext:
     runAsUser: 10001
@@ -329,8 +424,11 @@ networkPolicy:
   # Snowstorm API and browser: only pods in this namespace, plus the ingress
   # controller's namespace below.
   enabled: true
-  # Namespace your ingress controller runs in, e.g. traefik, ingress-nginx,
-  # kube-system (RKE2 nginx, k3s Traefik). Needed when ingress.enabled is true.
+  # Namespace YOUR ingress controller runs in. Names differ per team (traefik,
+  # traefik-ingress-controller, ingress-nginx, ...); bundled controllers on
+  # RKE2 and k3s run in kube-system. Find it with
+  #   kubectl get pods -A -l app.kubernetes.io/name=traefik   (or ingress-nginx)
+  # Needed when ingress or ingressRoute is enabled.
   ingressControllerNamespace: ""
   # More NetworkPolicy peers allowed to call the API on 8080.
   extraApiIngressFrom: []
@@ -352,7 +450,7 @@ ingress:
   #    hosts: [snowstorm.example.com]
 
 # Traefik IngressRoute, instead of the Ingress above, for clusters running
-# Traefik (k3s ships it). Needs Traefik's CRDs (traefik.io/v1alpha1). Turn
+# Traefik. Needs Traefik's CRDs (traefik.io/v1alpha1). Turn
 # on mcp.ingress.enabled to route /mcp to the MCP server as well.
 ingressRoute:
   enabled: false
@@ -360,8 +458,9 @@ ingressRoute:
   host: snowstorm.example.com
   entryPoints: [websecure]
   # Traefik Middlewares (they must already exist) for the main route: the
-  # browser, API and FHIR. e.g. a ForwardAuth to Keycloak for people:
-  #   - name: keycloak-forward-auth
+  # browser, API and FHIR. With auth.enabled the chart puts its login
+  # Middleware first; list only extra ones here, e.g. headers:
+  #   - name: security-headers
   # Without "namespace" Traefik looks in the release's namespace. Another
   # namespace only works if Traefik runs with allowCrossNamespace=true.
   middlewares: []
@@ -376,10 +475,8 @@ ingressRoute:
   # name; each value is a Traefik Middleware spec. Reference them above by
   # the same name. Leave empty to use Middlewares you manage yourself.
   # The names are used as given, so two releases in one namespace must not
-  # define the same one. examples/values-layered-traefik.yaml has a full set:
-  #   keycloak-forward-auth:
-  #     forwardAuth:
-  #       address: http://traefik-forward-auth.auth.svc:4181
-  #       trustForwardHeader: true
-  #       authResponseHeaders: [X-Forwarded-User]
+  # define the same one. e.g. an IP allow list for /mcp:
+  #   mcp-allow-vm:
+  #     ipAllowList:
+  #       sourceRange: [203.0.113.10/32]
   middlewareDefinitions: {}

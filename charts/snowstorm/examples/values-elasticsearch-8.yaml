@@ -1,0 +1,71 @@
+# Older versions: Snowstorm on the Elasticsearch 8 line, for clusters that
+# already have an Elasticsearch 8 index or aren't ready for Elasticsearch 9.
+# The chart's defaults (Snowstorm 12.0.1, Elasticsearch 9.5.5) are the
+# current releases; use this file only if you need the older pair.
+#
+# It also keeps a simple, no-Ingress layout: NodePorts for the API (30080)
+# and the browser (30081), the API under /snowstorm/snomed-ct, and read-only
+# mode. For Ingress, a login or the MCP server, start from one of the
+# values-*-openwebui-*.yaml files and set the two image tags from here.
+#
+#   helm upgrade --install snowstorm charlmex/snowstorm -n snowstorm \
+#     -f values-elasticsearch-8.yaml
+#
+# Snowstorm 12 needs Elasticsearch 9: to move up later, upgrade
+# Elasticsearch first (README, "Snowstorm and Elasticsearch versions").
+
+snowstorm:
+  image:
+    # A release for Elasticsearch 8. 11.0.0 is the newest one; 10.4.2 is a
+    # widely deployed earlier one.
+    tag: "10.4.2"
+  contextPath: /snowstorm/snomed-ct
+  # Blocks imports. Turn off (or use a second, writable release) to load a
+  # new SNOMED CT release, then turn back on.
+  readOnly: true
+  service:
+    type: NodePort
+    nodePort: 30080
+  # A heap of 75% of 6Gi (4.5 GiB) is enough for an International Edition
+  # import, and request = limit means no surprise OOM kills when the node is
+  # busy.
+  resources:
+    requests:
+      cpu: 500m
+      memory: 6Gi
+    limits:
+      memory: 6Gi
+
+elasticsearch:
+  image:
+    # Keep the running 8.x major; 8.11.1 is the minimum for Snowstorm 10.1+.
+    tag: "8.19.8"
+  # 4g heap in an 8Gi limit; the rest is page cache, which Elasticsearch
+  # uses heavily.
+  heapSize: 4g
+  resources:
+    requests:
+      cpu: 500m
+      memory: 8Gi
+    limits:
+      memory: 8Gi
+  persistence:
+    # "" takes the cluster's default StorageClass (kubectl get storageclass);
+    # name one, e.g. longhorn, if the cluster has none (RKE2 ships without one).
+    storageClassName: ""
+    size: 30Gi
+
+browser:
+  enabled: true
+  # Leave empty to proxy to the in-cluster Snowstorm Service. A public URL
+  # here sends every browser API call out through the ingress and back in.
+  apiHost: ""
+  service:
+    type: NodePort
+    nodePort: 30081
+
+networkPolicy:
+  # NodePort traffic arrives from outside the namespace, so with NodePorts the
+  # API and browser policies would block it. Name the ingress controller's
+  # namespace instead once traffic moves to an Ingress.
+  enabled: false

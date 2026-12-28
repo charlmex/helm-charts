@@ -2,6 +2,16 @@
 
 All notable changes to this chart. The chart follows [Semantic Versioning](https://semver.org/); `appVersion` tracks the default Snowstorm image.
 
+## 1.3.0
+
+- Optional login for people, `auth.enabled`, off by default. The chart runs [oauth2-proxy](https://github.com/oauth2-proxy/oauth2-proxy) against your Keycloak realm (or any OIDC provider) and wires it in: a ForwardAuth Middleware on the Traefik main route, or `auth-url` / `auth-signin` annotations on the ingress-nginx Ingress. You give the issuer URL, client ID and the name of a Secret you create; the chart never stores the secret. `/mcp` never gets the login. New NetworkPolicy for the login pod.
+- New `mcp.ingress.annotations`. On ingress-nginx, `/mcp` now has its own Ingress (`<release>-mcp`), so an IP allow list on it doesn't touch the rest of the host. The login's `/oauth2` path also has its own Ingress.
+- Examples: four complete production files replace the layered ones: `values-traefik-openwebui-in-cluster.yaml`, `values-traefik-openwebui-vm.yaml`, `values-nginx-openwebui-in-cluster.yaml` and `values-nginx-openwebui-vm.yaml`. Each deploys everything on its own.
+- `values-original-chart.yaml` is renamed `values-elasticsearch-8.yaml` and presented as the option for the older Snowstorm 10.4 / Elasticsearch 8.19 pair.
+- Comments no longer assume a distribution: find your ingress controller's namespace with `kubectl get pods -A`, and on RKE2 (no default StorageClass) name your StorageClass.
+
+Upgrading from 1.2.x: with ingress-nginx and `mcp.ingress.enabled`, `/mcp` moves from the main Ingress to `<release>-mcp`; nothing else changes unless you set `auth.enabled`.
+
 ## 1.2.1
 
 Docs and examples only; templates are unchanged.
@@ -40,7 +50,7 @@ First release.
 
 ## Coming from the original internal chart
 
-This chart grew out of an earlier chart I built for internal use, which was never published. If you ran that one, its values file needs translating to this layout: [`examples/values-original-chart.yaml`](examples/values-original-chart.yaml) shows one.
+This chart grew out of an earlier chart I built for internal use, which was never published. If you ran that one, its values file needs translating to this layout: [`examples/values-elasticsearch-8.yaml`](examples/values-elasticsearch-8.yaml) shows the same setup (Elasticsearch 8, NodePorts, read-only) in this layout.
 
 What was wrong in the original chart, and what replaced it:
 
@@ -51,7 +61,7 @@ What was wrong in the original chart, and what replaced it:
 | `values-dev.yaml` set `elasticsearch.enabled: false` and an `eck:` block | No template read either key, so rendering failed with a nil pointer on `elasticsearch.probes` | `elasticsearch.enabled` and `elasticsearch.external` are wired in |
 | `values-dev.yaml` paired Snowstorm 10.4.2 with Elasticsearch 9.1.5 | Snowstorm before 12 can't talk to Elasticsearch 9 | Versions documented and set together |
 | Elasticsearch heap `-Xms2g -Xmx4g` in a 4Gi limit (`values-dev.yaml`); Snowstorm `-Xmx4g` in a 4Gi limit | The heap can grow to the whole limit, leaving nothing for the JVM itself or Lucene's page cache, so the pod is OOM-killed | Heap derived from the limit, `Xms = Xmx` for Elasticsearch |
-| 16Gi limit for a 4g Elasticsearch heap (`values-deploy-test.yaml`) | Reserved far more memory than the heap could use | 8Gi in `examples/values-original-chart.yaml`, 4Gi by default |
+| 16Gi limit for a 4g Elasticsearch heap (`values-deploy-test.yaml`) | Reserved far more memory than the heap could use | 8Gi in `examples/values-elasticsearch-8.yaml`, 4Gi by default |
 | `command: java ... -cp @/app/jib-classpath-file` | Copied the image's internal entrypoint, which breaks when the image's layout changes | Image entrypoint kept; JVM flags in `JDK_JAVA_OPTIONS` |
 | `SPRING_WEB_CORS_ALLOWED_ORIGIN_PATTERNS` and `cors.allowedOriginPatterns` | Not a Snowstorm or Spring Boot property, so it did nothing | Removed. The browser's nginx already handles CORS for `/fhir` |
 | `readOnlyMode.enabled: true` | No template read it, so the server ran read-write | `snowstorm.readOnly` sets `--snowstorm.rest-api.readonly` |

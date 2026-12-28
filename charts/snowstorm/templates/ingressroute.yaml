@@ -36,13 +36,27 @@ spec:
         - name: {{ include "snowstorm.mcp.fullname" . }}
           port: http
     {{- end }}
+    {{- if .Values.auth.enabled }}
+    # The login's own endpoints (sign-in, callback from the identity
+    # provider). No login check on these, or nobody could log in.
+    - kind: Rule
+      match: Host(`{{ $host }}`) && PathPrefix(`/oauth2/`)
+      services:
+        - name: {{ include "snowstorm.auth.fullname" . }}
+          port: http
+    {{- end }}
     # Everything else: the browser when it's enabled (its nginx proxies the
     # API and /fhir), otherwise the Snowstorm API.
     - kind: Rule
       match: Host(`{{ $host }}`)
-      {{- with $r.middlewares }}
+      {{- if or .Values.auth.enabled $r.middlewares }}
       middlewares:
+        {{- if .Values.auth.enabled }}
+        - name: {{ include "snowstorm.auth.fullname" . }}
+        {{- end }}
+        {{- with $r.middlewares }}
         {{- toYaml . | nindent 8 }}
+        {{- end }}
       {{- end }}
       services:
         {{- if .Values.browser.enabled }}
@@ -55,6 +69,27 @@ spec:
   tls:
     {{- toYaml . | nindent 4 }}
   {{- end }}
+{{- end }}
+{{- if and .Values.ingressRoute.enabled .Values.auth.enabled }}
+---
+# Login check for the main route: Traefik asks oauth2-proxy about every
+# request over the in-cluster address. Browsers never see this address; an
+# unauthenticated one is redirected to the identity provider.
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: {{ include "snowstorm.auth.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "snowstorm.labels" (dict "ctx" . "component" "auth") | nindent 4 }}
+spec:
+  forwardAuth:
+    address: {{ include "snowstorm.auth.internalURL" . }}/
+    trustForwardHeader: true
+    authResponseHeaders:
+      - X-Auth-Request-User
+      - X-Auth-Request-Email
+      - X-Auth-Request-Preferred-Username
 {{- end }}
 {{- if .Values.ingressRoute.enabled }}
 {{- range $name, $spec := .Values.ingressRoute.middlewareDefinitions }}

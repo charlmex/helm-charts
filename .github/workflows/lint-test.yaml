@@ -71,23 +71,11 @@ jobs:
             for f in "$chart"ci/*.yaml; do [ -e "$f" ] && render -f "$f" > "rendered/${name}-ci-$(basename "$f")"; done
             for f in "$chart"examples/*.yaml; do [ -e "$f" ] && render -f "$f" > "rendered-examples/${name}-$(basename "$f")"; done
           done
-          # Layered examples: the base plus each overlay, as they are used.
-          for o in charts/snowstorm/examples/values-layered-*.yaml; do
-            case "$o" in *-base.yaml|*-mcp-public.yaml) continue ;; esac
-            helm lint --strict charts/snowstorm -f charts/snowstorm/examples/values-layered-base.yaml -f "$o"
-            helm template snowstorm charts/snowstorm -n snowstorm --kube-version "${KUBERNETES_VERSION}" \
-              -f charts/snowstorm/examples/values-layered-base.yaml -f "$o" \
-              > "rendered-examples/snowstorm-layered-$(basename "$o")"
-          done
-          # The optional third layer, on the Traefik overlay.
-          layers="-f charts/snowstorm/examples/values-layered-base.yaml -f charts/snowstorm/examples/values-layered-traefik.yaml -f charts/snowstorm/examples/values-layered-mcp-public.yaml"
-          helm lint --strict charts/snowstorm $layers
-          helm template snowstorm charts/snowstorm -n snowstorm --kube-version "${KUBERNETES_VERSION}" $layers \
-            > rendered-examples/snowstorm-layered-traefik-mcp-public.yaml
           # Snowstorm with every optional component on.
           helm template snowstorm charts/snowstorm -n snowstorm --kube-version "${KUBERNETES_VERSION}" \
             --set browser.enabled=true,ingress.enabled=true,networkPolicy.ingressControllerNamespace=ingress-nginx \
             --set mcp.enabled=true,mcp.ingress.enabled=true \
+            --set auth.enabled=true,auth.oidc.issuerURL=https://keycloak.example.com/realms/ci,auth.oidc.clientID=snowstorm,auth.oidc.existingSecret=snowstorm-oidc \
             > rendered/snowstorm-browser-ingress.yaml
 
       - name: kubeconform
