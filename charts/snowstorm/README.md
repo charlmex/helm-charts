@@ -1,6 +1,6 @@
 # snowstorm
 
-![Version: 1.2.1](https://img.shields.io/badge/Version-1.2.1-informational?style=flat-square) ![AppVersion: 12.0.1](https://img.shields.io/badge/AppVersion-12.0.1-informational?style=flat-square)
+![Version: 1.3.1](https://img.shields.io/badge/Version-1.3.1-informational?style=flat-square) ![AppVersion: 12.0.1](https://img.shields.io/badge/AppVersion-12.0.1-informational?style=flat-square)
 
 A Helm chart for [Snowstorm](https://github.com/IHTSDO/snowstorm), the open-source SNOMED CT terminology server from SNOMED International, with its Elasticsearch datastore, the optional [SNOMED CT browser](https://github.com/IHTSDO/sct-browser-frontend) and an optional [MCP server](https://github.com/IHTSDO/snowstorm-mcp-server) for LLM clients.
 
@@ -16,7 +16,7 @@ helm install snowstorm charlmex/snowstorm -n terminology --create-namespace
 Or straight from the OCI registry:
 
 ```bash
-helm install snowstorm oci://ghcr.io/charlmex/charts/snowstorm --version 1.2.1 -n terminology --create-namespace
+helm install snowstorm oci://ghcr.io/charlmex/charts/snowstorm --version 1.3.1 -n terminology --create-namespace
 ```
 
 ## Introduction
@@ -474,7 +474,7 @@ spec:
   sources:
     - repoURL: https://charlmex.github.io/helm-charts
       chart: snowstorm
-      targetRevision: 1.3.0
+      targetRevision: 1.3.1
       helm:
         valueFiles:
           - $values/deploy/snowstorm/values.yaml

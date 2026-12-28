@@ -5,7 +5,7 @@ description: >-
   Elasticsearch datastore, the optional SNOMED CT browser and an optional
   MCP server for LLM clients.
 type: application
-version: 1.3.0
+version: 1.3.1
 appVersion: "12.0.1"
 kubeVersion: ">=1.25.0-0"
 home: https://github.com/charlmex/helm-charts/tree/main/charts/snowstorm
@@ -47,9 +47,5 @@ annotations:
     - name: oauth2-proxy
       image: quay.io/oauth2-proxy/oauth2-proxy:v7.15.6
   artifacthub.io/changes: |
-    - kind: added
-      description: Optional Keycloak/OIDC login (auth.enabled) with oauth2-proxy, wired into Traefik or ingress-nginx; never applied to /mcp
-    - kind: added
-      description: mcp.ingress.annotations; on ingress-nginx /mcp now has its own Ingress
-    - kind: changed
-      description: Four complete production examples (Traefik and ingress-nginx, Open WebUI in or outside the cluster) replace the layered ones; values-original-chart.yaml is now values-elasticsearch-8.yaml
+    - kind: fixed
+      description: README version badge and install commands showed 1.2.1; CI now fails when they don't match Chart.yaml

@@ -2,6 +2,13 @@
 
 All notable changes to this chart. The chart follows [Semantic Versioning](https://semver.org/); `appVersion` tracks the default Snowstorm image.
 
+## 1.3.1
+
+Docs only; templates are unchanged.
+
+- The README's version badge and OCI install command still said 1.2.1. They, and the Argo CD `targetRevision`, now say 1.3.1.
+- CI checks that every chart version in a chart's README (the badge, `--version`, `targetRevision`) matches its `Chart.yaml`, so they can't fall behind again.
+
 ## 1.3.0
 
 - Optional login for people, `auth.enabled`, off by default. The chart runs [oauth2-proxy](https://github.com/oauth2-proxy/oauth2-proxy) against your Keycloak realm (or any OIDC provider) and wires it in: a ForwardAuth Middleware on the Traefik main route, or `auth-url` / `auth-signin` annotations on the ingress-nginx Ingress. You give the issuer URL, client ID and the name of a Secret you create; the chart never stores the secret. `/mcp` never gets the login. New NetworkPolicy for the login pod.
